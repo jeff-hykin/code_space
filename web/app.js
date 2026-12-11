@@ -49,7 +49,11 @@ export const app = {
 
 export async function fileDetail(path) {
     if (!app.fileCache.has(path)) {
-        app.fileCache.set(path, api(`/api/file?path=${encodeURIComponent(path)}`))
+        // a failed fetch must not stay cached
+        app.fileCache.set(path, api(`/api/file?path=${encodeURIComponent(path)}`).catch((error) => {
+            app.fileCache.delete(path)
+            throw error
+        }))
     }
     return await app.fileCache.get(path)
 }
@@ -117,6 +121,9 @@ export async function render() {
     renderViewTabs()
     renderControls(view)
     $("#loading").hidden = false
+    if (!sameView) {
+        showTab("inspect")
+    }
     try {
         app.world.clear()
         hideTooltip()
@@ -365,10 +372,11 @@ export function startTour(label, note, steps) {
     $("#tour-label").textContent = label
     $("#tour-note").textContent = note
     $("#walkthrough").hidden = false
-    showStep(0)
+    // the first step only shows its text; the camera stays on the overview until Next/Play
+    showStep(0, { quiet: true })
 }
 
-function showStep(index) {
+function showStep(index, { quiet = false } = {}) {
     const tour = app.tour
     if (!tour) {
         return
@@ -379,7 +387,9 @@ function showStep(index) {
     $("#step-title").textContent = step.title
     $("#step-detail").textContent = step.detail
     $("#step-dots").replaceChildren(...tour.steps.map((_, dot) => h("i", { class: dot === tour.index ? "on" : "", onclick: () => showStep(dot) })))
-    select(step.select, { fly: true })
+    if (!quiet) {
+        select(step.select, { fly: true })
+    }
 }
 
 function bindTour() {
@@ -484,6 +494,7 @@ async function main() {
     select(null)
     await render()
     window.codeSpace = app
+    app.views = VIEWS
     document.body.dataset.ready = "1"
 }
 

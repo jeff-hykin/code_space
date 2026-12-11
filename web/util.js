@@ -30,9 +30,19 @@ export function h(tag, props = {}, ...children) {
     return element
 }
 
-export async function api(path, options) {
-    const response = await fetch(path, options)
-    return await response.json()
+export async function api(path, options, attempts = 3) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            const response = await fetch(path, options)
+            return await response.json()
+        } catch (error) {
+            // transient network errors (e.g. the network changed): retry a couple of times
+            if (attempt >= attempts) {
+                throw error
+            }
+            await new Promise((resolve) => setTimeout(resolve, 500 * attempt))
+        }
+    }
 }
 
 export function hashString(text) {

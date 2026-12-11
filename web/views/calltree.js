@@ -141,6 +141,20 @@ export const callTreeView = {
             }
         }
         world.batch(forward)
+        // trees are small: give forward calls a solid tube so the structure reads at a glance
+        for (const [index, ref] of refs.entries()) {
+            if (ref && !ref.edge.repeat) {
+                const curve = forward.curves[index]
+                const points = []
+                const positionsArray = forward.positions
+                for (let vertex = curve.start; vertex < curve.end; vertex += 2) {
+                    points.push(new THREE.Vector3(positionsArray[vertex * 3], positionsArray[vertex * 3 + 1], positionsArray[vertex * 3 + 2]))
+                }
+                if (points.length > 1) {
+                    world.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 40, ref.edge.back ? 0.32 : 0.22, 6, false), new THREE.MeshBasicMaterial({ color: curve.color, transparent: true, opacity: 0.55 })))
+                }
+            }
+        }
         this.focusOn = (id) => forward.restyle((curve, index) => {
             const ref = refs[index]
             if (!ref) {

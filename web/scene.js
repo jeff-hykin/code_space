@@ -121,6 +121,8 @@ export class World {
         this.pickables = []
         this.batches = []
         this.animators = []
+        this.labelList = []
+        this.frameCount = 0
         this.raycaster = new THREE.Raycaster()
         this.pointer = new THREE.Vector2()
         this.handlers = { hover: () => {}, click: () => {}, dblclick: () => {}, background: () => {} }
@@ -170,6 +172,7 @@ export class World {
         this.pickables = []
         this.batches = []
         this.animators = []
+        this.labelList = []
         this.hovered = null
     }
 
@@ -196,7 +199,30 @@ export class World {
         const object = new CSS2DObject(element)
         object.position.copy(position)
         this.content.add(object)
+        // earlier labels win when two overlap on screen
+        this.labelList.push(element)
         return object
+    }
+
+    /** Hide labels that overlap a higher-priority (earlier) one. */
+    declutter() {
+        const accepted = []
+        for (const element of this.labelList) {
+            if (!element.isConnected || element.style.display === "none") {
+                continue
+            }
+            element.style.visibility = "visible"
+            const rect = element.getBoundingClientRect()
+            if (!rect.width) {
+                continue
+            }
+            const hit = accepted.some((other) => rect.left < other.right + 4 && rect.right > other.left - 4 && rect.top < other.bottom + 2 && rect.bottom > other.top - 2)
+            if (hit) {
+                element.style.visibility = "hidden"
+            } else {
+                accepted.push(rect)
+            }
+        }
     }
 
     batch(lines, flow = true) {
@@ -311,6 +337,10 @@ export class World {
         this.controls.update()
         this.renderer.render(this.scene, this.camera)
         this.labels.render(this.scene, this.camera)
+        this.frameCount += 1
+        if (this.frameCount % 12 === 0) {
+            this.declutter()
+        }
     }
 }
 

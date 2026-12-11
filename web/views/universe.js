@@ -159,13 +159,13 @@ export const universeView = {
         const byId = new Map(buildings.map((building) => [building.id, building]))
 
         // outlines and markers for important buildings
-        const cycleRing = new THREE.TorusGeometry(1, 0.12, 6, 24).rotateX(Math.PI / 2)
+        const cycleRing = new THREE.TorusGeometry(1, 0.06, 6, 32).rotateX(Math.PI / 2)
         const ringMaterial = new THREE.MeshBasicMaterial({ color: css("--danger") })
         for (const building of buildings) {
             if (building.file.cycle !== null && building.file.cycle !== undefined) {
                 const ring = new THREE.Mesh(cycleRing, ringMaterial)
                 ring.position.set(building.x, building.y + building.h + 0.4, building.z)
-                ring.scale.setScalar(building.w * 0.75)
+                ring.scale.setScalar(Math.min(building.w * 0.62, 4))
                 world.add(ring)
             }
         }
@@ -176,7 +176,7 @@ export const universeView = {
             const name = item.rect.node.name || item.id
             world.label(name.length > 34 ? `…${name.slice(-32)}` : name, new THREE.Vector3(item.rect.x + item.w / 2, item.y + 1.2, item.rect.z + Math.min(item.d * 0.12, 6)), item.rect.level === 1 ? "folder big" : "folder")
         }
-        const fileLabels = buildings.filter((building) => building.file.changed || (!changes && building.file.metrics.fanIn > 25)).slice(0, 70)
+        const fileLabels = buildings.filter((building) => building.file.changed || !changes).sort((a, b) => Number(!!b.file.changed) - Number(!!a.file.changed) || b.file.metrics.fanIn - a.file.metrics.fanIn).slice(0, changes ? 60 : 30)
         for (const building of fileLabels) {
             world.label(baseName(building.id), new THREE.Vector3(building.x, building.y + building.h + 2, building.z))
         }
@@ -198,7 +198,7 @@ export const universeView = {
                 const isBack = edge.back || edge.inCycle
                 const touchesChange = app.filesByPath.get(edge.from)?.changed || target?.changed
                 const color = isBack ? css("--danger") : touchesChange && changes ? css("--accent") : (dark ? "#6f8fb3" : "#5d7ea3")
-                const baseAlpha = isBack ? 0.75 : changes ? (touchesChange ? 0.8 : 0.25) : edge.typeOnly ? 0.06 : 0.14
+                const baseAlpha = isBack ? 0.75 : changes ? (touchesChange ? 0.8 : 0.25) : edge.typeOnly ? 0.08 : 0.2
                 const lift = layout === "tree" ? (isBack ? 0.6 : 0.12) : 0.32
                 const index = importLines.add(arc(from, to, lift, 20), color, baseAlpha)
                 edgeRefs[index] = { edge, baseAlpha }
@@ -384,11 +384,15 @@ export const universeView = {
             ["--env", "env var"], ["--keyfile", "file read by literal path"],
         ])
 
+        const frameBox = box.clone()
+        for (const position of planetPositions.values()) {
+            frameBox.expandByPoint(position)
+        }
         if (!keepCamera) {
             if (changes) {
-                world.frame(box, { direction: new THREE.Vector3(0.15, 1.05, 1), padding: 1.05 })
+                world.frame(frameBox, { direction: new THREE.Vector3(0.15, 0.85, 1), padding: 1.0 })
             } else {
-                world.frame(box, { direction: new THREE.Vector3(0.25, 1.1, 1), padding: layout === "city" ? 0.95 : 1.1 })
+                world.frame(frameBox, { direction: new THREE.Vector3(0.2, 0.75, 1), padding: 1.0 })
             }
         }
         if (changes && !appState.tourStarted && model.files.some((file) => file.changed)) {
@@ -397,12 +401,23 @@ export const universeView = {
         }
     },
 
+    /** Fly to a folder's block (used by tours and scripted screenshots). */
+    focusFolder(app, path, { distance = 1 } = {}) {
+        const item = this.slabItems?.find((candidate) => candidate.id === path) ?? this.slabItems?.filter((candidate) => path.startsWith(candidate.id)).sort((a, b) => b.id.length - a.id.length)[0]
+        if (item) {
+            const size = Math.max(item.w, item.d) * distance
+            app.world.frame(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(item.x, size * 0.35, item.z), new THREE.Vector3(size, size * 0.8, size)), { direction: new THREE.Vector3(0.3, 0.55, 1) })
+        }
+        return item?.id ?? null
+    },
+
     highlight(app, info, { fly }) {
         this.focusOn?.(info?.id ?? null)
         if (fly && info?.type === "file") {
             const building = this.byId?.get(info.id)
             if (building) {
-                app.world.frame(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(building.x, building.h / 2, building.z), new THREE.Vector3(60, building.h + 10, 60)), { direction: new THREE.Vector3(0.3, 0.9, 1) })
+                const size = Math.max(90, building.h * 4)
+                app.world.frame(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(building.x, building.h / 2, building.z), new THREE.Vector3(size, building.h + 10, size)), { direction: new THREE.Vector3(0.3, 0.9, 1) })
             }
         }
     },
@@ -428,7 +443,7 @@ function aggregateTangle(path, folders) {
 const planetSize = (external) => external.bytes ?? (external.importers * 2e5)
 function planetRadius(external, span) {
     const bytes = external.bytes ?? (external.stdlib ? 4e5 : 1.5e6)
-    return Math.max(span * 0.006, Math.min(span * 0.07, Math.cbrt(bytes) * span * 0.00009))
+    return Math.max(span * 0.01, Math.min(span * 0.08, Math.cbrt(bytes) * span * 0.00013))
 }
 function planetColor(external, dark) {
     if (external.stdlib) {

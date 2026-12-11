@@ -64,8 +64,11 @@ export async function renderSimulate(app, panel) {
             }, sample.label)
             buttons.push(button)
         }
-        if (param.samples[0]) {
-            pick(param.samples[0], buttons[0])
+        // start from the declared default, else an interesting sample (not a straight line or zero)
+        const preferred = ["default", "zigzag", "two_rooms", "offset", "0.5", "10", "gradient", "rot_z30", "forward"]
+        const index = Math.max(0, param.samples.findIndex((sample) => preferred.some((id) => sample.id === id || sample.id.startsWith(id))))
+        if (param.samples[index]) {
+            pick(param.samples[index], buttons[index])
         }
         return h("div", { class: "sim-param" }, h("b", {}, param.name), h("small", { style: { display: "inline", marginLeft: "6px" } }, `${param.type ?? ""} → ${param.kind}`), h("div", { class: "samples" }, buttons))
     })

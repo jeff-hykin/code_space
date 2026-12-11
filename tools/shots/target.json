@@ -1,0 +1,4 @@
+[
+ {"name": "default_view", "hash": "", "wait": 6000},
+ {"name": "file_view", "hash": "", "steps": [{"eval": "(()=>{const r=codeSpace.route; const p=r.path||codeSpace.model.files.find(f=>f.changed&&f.changed!=='deleted')?.path; location.hash='#/file/'+encodeURIComponent(p)})()"}, {"wait": 2000}, {"waitFor": "document.querySelector('#loading').hidden"}], "wait": 5000}
+]

@@ -94,9 +94,9 @@ export const blueprintView = {
         modules.forEach((module, index) => {
             const inputs = module.streams.filter((stream) => stream.direction === "in").length
             const outputs = module.streams.length - inputs
-            const depth = 5 + Math.max(inputs, outputs) * 2.2
-            const height = 4 + Math.sqrt((module.rpcs?.length ?? 0) + 1) * 1.6
-            sizes.set(module.name, { w: 9, d: depth, h: height })
+            const depth = 7 + Math.max(inputs, outputs) * 2.4
+            const height = 7 + Math.sqrt((module.rpcs?.length ?? 0) + 1) * 2
+            sizes.set(module.name, { w: 13, d: depth, h: height })
             if (layout === "ring") {
                 const angle = (index / modules.length) * Math.PI * 2
                 const radius = Math.max(30, modules.length * 7)
@@ -156,7 +156,7 @@ export const blueprintView = {
         const pipes = new LineBatch()
         const pipeRefs = []
         const topicList = [...topics.values()].sort((a, b) => a.name.localeCompare(b.name))
-        const laneOf = new Map(topicList.map((topic, index) => [topic.name, 14 + index * 1.6]))
+        const laneOf = new Map(topicList.map((topic, index) => [topic.name, 18 + index * 1.3]))
         let dangling = 0
         let unfed = 0
         if (app.layers.topics) {
@@ -285,7 +285,7 @@ export const blueprintView = {
             ["#dc97ec", "RPC reference"], ["--danger", "input nobody publishes"], ["--modified", "module changed in this PR"],
         ])
         if (!keepCamera) {
-            world.frame(box, { direction: new THREE.Vector3(-0.35, 0.75, 1), padding: 1.0 })
+            world.frame(box, { direction: new THREE.Vector3(-0.2, 0.55, 1), padding: 0.82 })
         }
     },
 
