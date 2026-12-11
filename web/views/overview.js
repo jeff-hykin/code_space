@@ -194,12 +194,12 @@ export const overviewView = {
                 }
                 byLayer.get(place.layer).push(block)
             }
-            // long layers wrap into neighboring columns so the picture stays wide, not tall
+            // long layers wrap into neighboring columns so the picture stays wide, not a long strip going away from the camera
             const columnsOfBlocks = []
             for (const layer of [...byLayer.keys()].sort((a, b) => a - b)) {
                 const members = byLayer.get(layer)
-                for (let start = 0; start < members.length; start += 4) {
-                    columnsOfBlocks.push(members.slice(start, start + 4))
+                for (let start = 0; start < members.length; start += 2) {
+                    columnsOfBlocks.push(members.slice(start, start + 2))
                 }
             }
             let x = 0
