@@ -440,11 +440,14 @@ export const overviewView = {
                 showTooltip(event, info.neighbor.name, `imported ${info.neighbor.count} times by the changed code (unchanged)`)
             }
         })
-        world.on("click", (info) => select(info, { fly: true }))
+        // tap: light up this part's connections, camera stays put. double tap: zoom in (a file: open it)
+        world.on("click", (info) => select(info))
         world.on("dblclick", (info) => {
-            if (info.type === "file") {
+            if (info.type === "file" && this.zoomedGroup === this.fileObjects.get(info.id)?.group) {
                 navigate({ view: "file", path: info.id })
+                return
             }
+            this.zoomTo(app, info)
         })
 
         const total = groups.reduce((sum, group) => sum + group.files.length, 0)
@@ -504,9 +507,11 @@ export const overviewView = {
             entry.tube.userData.setStrength(!groupId || entry.from === groupId || entry.to === groupId ? 1 : 0.12)
         }
         if (!groupId) {
-            if (this.overviewBox) {
-                world.frame(this.overviewBox, { direction: new THREE.Vector3(0, 1.3, 0.8), padding: 1.05 })
+            // tapping empty space after a zoom goes back to the whole picture
+            if (this.zoomedGroup && this.overviewBox) {
+                world.frame(this.overviewBox, { direction: new THREE.Vector3(0.12, 0.55, 1), padding: 1.18 })
             }
+            this.zoomedGroup = null
             return
         }
         const nameOf = (id) => this.data.groups.find((group) => group.id === id)?.name ?? id.replace(/^ext:/, "")
@@ -519,8 +524,6 @@ export const overviewView = {
             const html = `<span class="pill-head">${nameOf(direction.from)} → ${nameOf(direction.to)}</span>${streams ? `<br>${streams}` : ""}${imports ? `<br>${imports}` : ""}`
             this.focusLabels.push(world.label(`<span class="edge-pill topic">${html}</span>`, direction.labelAt, "edge-label", true))
         }
-        const center = this.positions.get(groupId)
-        const size = this.sizes.get(groupId)
         // file names on the focused part (the biggest changes first)
         const files = [...this.fileObjects.values()].filter((entry) => entry.group === groupId)
         const ranked = [...files].sort((a, b) => (b.file.additions + b.file.deletions) - (a.file.additions + a.file.deletions)).slice(0, 10)
@@ -528,11 +531,22 @@ export const overviewView = {
             const position = entry.building.position.clone().add(new THREE.Vector3(0, (entry.height ?? 1) + 1.4, 0))
             this.focusLabels.push(world.label(baseName(entry.file.path), position, "tree-file"))
         }
+    },
+
+    /** Double tap: fly into a part (or closer to a file). */
+    zoomTo(app, info) {
+        const groupId = info?.type === "group" ? info.id : this.fileObjects?.get(info?.id)?.group ?? info?.group
+        if (!groupId || !this.positions?.has(groupId)) {
+            return
+        }
+        this.zoomedGroup = groupId
+        const center = this.positions.get(groupId)
+        const size = this.sizes.get(groupId)
         if (info.type === "file") {
             const building = this.fileObjects.get(info.id).building
-            world.frame(new THREE.Box3().setFromCenterAndSize(building.position.clone(), new THREE.Vector3(size * 0.45, 8, size * 0.45)), { direction: new THREE.Vector3(0, 1.4, 0.9) })
+            app.world.frame(new THREE.Box3().setFromCenterAndSize(building.position.clone(), new THREE.Vector3(size * 0.45, 8, size * 0.45)), { direction: new THREE.Vector3(0, 1.4, 0.9) })
         } else {
-            world.frame(new THREE.Box3().setFromCenterAndSize(center.clone().setY(center.y + size * 0.4), new THREE.Vector3(size * 1.9, size, size * 1.9)), { direction: new THREE.Vector3(0.2, 0.9, 1) })
+            app.world.frame(new THREE.Box3().setFromCenterAndSize(center.clone().setY(center.y + size * 0.4), new THREE.Vector3(size * 1.9, size, size * 1.9)), { direction: new THREE.Vector3(0.2, 0.9, 1) })
         }
     },
 
