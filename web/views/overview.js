@@ -2,7 +2,7 @@
 // with import counts (blue) and stream topics (green, matched by name like blueprint wiring) between them.
 import { THREE, LineBatch, css, flowTube } from "../scene.js"
 import { layered } from "../layouts.js"
-import { h, fill, api, plural, baseName, folderColor, topicColor } from "../util.js"
+import { h, fill, api, plural, baseName, folderColor, topicColor, escapeHtml } from "../util.js"
 import { select, navigate, showTooltip, openDiff, app as appState } from "../app.js"
 import { legend } from "./universe.js"
 import { piece, CATEGORY_LABELS } from "../shapes.js"
@@ -29,7 +29,7 @@ const fmtCount = (value) => (value >= 1000 ? `${(value / 1000).toFixed(1)}k` : S
 
 export const overviewView = {
     layers: () => ["imports", "topics"],
-    layouts: () => [["pull", "By pull"], ["flow", "Flow"]],
+    layouts: () => [["flow", "Flow (inputs left, outputs right)"], ["pull", "By pull"]],
     filters: () => ["showUnchanged"],
 
     sourceList(app, container) {
@@ -49,12 +49,13 @@ export const overviewView = {
         const dark = world.dark
         const data = await api("/api/overview")
         this.data = data
-        const layout = app.layout.overview ?? "pull"
+        const layout = app.layout.overview ?? "flow"
         const groups = data.groups
         const neighbors = app.filters.showUnchanged ? data.neighbors : []
+        this.levels = true
 
         // place groups left → right along the flow of topics and imports (who feeds whom)
-        const ids = [...groups.map((group) => group.id), ...neighbors.map((neighbor) => neighbor.id)]
+        const ids = [...groups.map((group) => group.id), ...(layout === "flow" ? [] : neighbors.map((neighbor) => neighbor.id))]
         const flowEdges = [...data.topics, ...data.imports.map((edge) => ({ from: edge.to, to: edge.from })), ...data.neighborEdges.map((edge) => ({ from: edge.to, to: edge.from }))]
         const layers = layered(ids, flowEdges, { maxPerLayer: 4 })
         const maxChanged = Math.max(...groups.map((group) => group.additions + group.deletions), 1)
@@ -71,6 +72,15 @@ export const overviewView = {
             pull.set(key, (pull.get(key) ?? 0) + amount)
         }
         data.topics.forEach((topic) => addPull(topic.from, topic.to, 2))
+        for (const container of data.containers ?? []) {
+            for (const a of container.members) {
+                for (const b of container.members) {
+                    if (a < b) {
+                        addPull(a, b, 12)
+                    }
+                }
+            }
+        }
         data.imports.forEach((edge) => addPull(edge.from, edge.to, edge.count))
         data.neighborEdges.forEach((edge) => neighbors.some((neighbor) => neighbor.id === edge.to) && addPull(edge.from, edge.to, Math.sqrt(edge.count)))
         if (layout === "pull") {
@@ -134,6 +144,20 @@ export const overviewView = {
                 }
                 byLayer.get(place.layer).push(id)
             }
+            // long layers wrap into neighboring columns so the picture stays wide, not tall
+            const wrapped = new Map()
+            let column = 0
+            for (const layer of [...byLayer.keys()].sort((a, b) => a - b)) {
+                const members = byLayer.get(layer)
+                for (let start = 0; start < members.length; start += 4) {
+                    wrapped.set(column, members.slice(start, start + 4))
+                    column += 1
+                }
+            }
+            byLayer.clear()
+            for (const [key, members] of wrapped) {
+                byLayer.set(key, members)
+            }
             let x = 0
             for (const layer of [...byLayer.keys()].sort((a, b) => a - b)) {
                 const members = byLayer.get(layer)
@@ -144,11 +168,65 @@ export const overviewView = {
                     positions.set(id, new THREE.Vector3(x + widest / 2, 0, z + sizes.get(id) / 2))
                     z += sizes.get(id) + 22
                 }
-                x += widest + 44
+                x += widest + 60
             }
         }
 
         // group platforms: label, kind, files and +/- lines; changed files stand on them as small buildings
+        // in the flow layout, unchanged code floats above the middle of the parts that use it (its height says how core it is)
+        if (layout === "flow") {
+            const xs = groups.map((group) => positions.get(group.id).x)
+            const spanX = Math.max(...xs) - Math.min(...xs)
+            neighbors.forEach((neighbor, index) => {
+                const users = data.neighborEdges.filter((edge) => edge.to === neighbor.id).map((edge) => positions.get(edge.from)).filter(Boolean)
+                const x = users.length ? users.reduce((sum, point) => sum + point.x, 0) / users.length : 0
+                positions.set(neighbor.id, new THREE.Vector3(x + (index - (neighbors.length - 1) / 2) * Math.max(14, spanX / 8), 0, Math.min(...groups.map((group) => positions.get(group.id).z)) - 30))
+            })
+            ids.push(...neighbors.map((neighbor) => neighbor.id))
+        }
+        // floor level = how much of the repo depends on it: nobody → ground, everybody (core) → top
+        const maxDependents = Math.max(1, ...groups.map((group) => group.dependents ?? 0), ...neighbors.map((neighbor) => neighbor.dependents ?? 0))
+        const levelOf = (count) => Math.sqrt((count ?? 0) / maxDependents) * Math.max(30, maxSize * 1.2)
+        for (const group of groups) {
+            positions.get(group.id).y = levelOf(group.dependents)
+        }
+        for (const neighbor of neighbors) {
+            positions.get(neighbor.id).y = levelOf(neighbor.dependents)
+        }
+        // a thin post down to the ground under anything lifted, so height reads as height
+        for (const id of ids) {
+            const position = positions.get(id)
+            if (position.y > 1) {
+                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, position.y, 6).translate(0, position.y / 2, 0), new THREE.MeshBasicMaterial({ color: dark ? "#3a4654" : "#b8c2cc", transparent: true, opacity: 0.6 }))
+                post.position.set(position.x, 0, position.z)
+                world.add(post)
+            }
+        }
+        // containers: a large rounded floor under the parts of one folder, labeled with the folder
+        for (const container of data.containers ?? []) {
+            const members = container.members.filter((id) => positions.has(id))
+            if (members.length < 2) {
+                continue
+            }
+            const area = new THREE.Box3()
+            for (const id of members) {
+                const center = positions.get(id)
+                const half = sizes.get(id) / 2 + 5
+                area.expandByPoint(new THREE.Vector3(center.x - half, 0, center.z - half)).expandByPoint(new THREE.Vector3(center.x + half, 0, center.z + half))
+            }
+            const areaSize = area.getSize(new THREE.Vector3())
+            const areaCenter = area.getCenter(new THREE.Vector3())
+            const floor = new THREE.Mesh(roundedSlab(Math.max(areaSize.x, areaSize.z), 0.5, 6), new THREE.MeshStandardMaterial({ color: dark ? "#1a2734" : "#d9e4ee", transparent: true, opacity: 0.85 }))
+            floor.scale.set(areaSize.x / Math.max(areaSize.x, areaSize.z), 1, areaSize.z / Math.max(areaSize.x, areaSize.z))
+            const floorY = Math.min(...members.map((id) => positions.get(id).y))
+            floor.position.set(areaCenter.x, floorY - 0.6, areaCenter.z)
+            world.add(floor)
+            const border = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(areaSize.x, 0.01, areaSize.z)), new THREE.LineDashedMaterial({ color: dark ? "#83bbf4" : "#236eb4", dashSize: 2, gapSize: 1.5 }))
+            border.computeLineDistances()
+            border.position.set(areaCenter.x, floorY - 0.05, areaCenter.z)
+            world.add(border)
+            world.label(`<span class="container-label">${escapeHtml(container.name)}/</span>`, new THREE.Vector3(area.min.x + 3, floorY + 0.5, area.min.z + 3), "tree-file", true)
+        }
         const box = new THREE.Box3()
         this.groupObjects = new Map()
         this.fileObjects = new Map()
@@ -181,11 +259,25 @@ export const overviewView = {
             this.groupObjects.set(group.id, { group, objects: [glass] })
             // changed files: solid pieces inside the room (green added, amber modified, red deleted), height = lines changed
             const files = group.files.slice(0, 120)
-            const columns = Math.ceil(Math.sqrt(files.length))
+            const loose = files.filter((file) => file.category !== "module")
+            const columns = Math.ceil(Math.sqrt(loose.length * ((group.modules ?? []).length ? 3 : 1)))
             const cell = (size * 0.74) / Math.max(columns, 1)
             // sort so similar shapes sit together: complex towers at the back, tests at the front
-            const order = ["module", "complex", "simple", "utils", "constants", "config", "other", "test"]
-            const sortedFiles = [...files].sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category))
+            // modules first: one machine per module (its Python wrapper and Rust struct together), sized by the code it reaches
+            const modules = (group.modules ?? []).slice(0, 6)
+            const maxModuleLines = Math.max(1, ...groups.flatMap((other) => (other.modules ?? []).map((module) => module.lines)))
+            modules.forEach((module, index) => {
+                const machineSize = Math.max(3, Math.min(size * 0.55, 3 + Math.sqrt(module.lines / maxModuleLines) * size * 0.45))
+                const angle = modules.length === 1 ? 0 : (index / modules.length) * Math.PI * 2
+                const spread = modules.length === 1 ? 0 : size * 0.22
+                const machine = piece("module", { size: machineSize, height: machineSize * 0.8, color: folderColor(module.name, dark, 0.5), dark, inputs: module.inputs, outputs: module.outputs })
+                machine.position.set(center.x + Math.cos(angle) * spread, center.y + slabHeight, center.z - size * 0.12 + Math.sin(angle) * spread)
+                world.add(world.pickable(machine, { type: "module", id: `${group.id}::${module.name}`, module, group: group.id }))
+                this.groupObjects.get(group.id).objects.push(machine)
+                world.label(`<span class="module-name">${escapeHtml(module.name)}</span>`, machine.position.clone().add(new THREE.Vector3(0, machineSize * 1.3, 0)), "planet", true)
+            })
+            const order = ["complex", "simple", "utils", "constants", "config", "other", "test"]
+            const sortedFiles = [...files].filter((file) => file.category !== "module").sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category))
             sortedFiles.forEach((file, index) => {
                 const column = index % columns
                 const row = Math.floor(index / columns)
@@ -193,7 +285,7 @@ export const overviewView = {
                 const color = file.status === "added" ? css("--added") : file.status === "deleted" ? css("--deleted") : css("--modified")
                 const isModule = file.category === "module"
                 const shape = piece(file.category ?? "other", { size: cell * (isModule ? 1.1 : 0.85), height: isModule ? Math.max(height, cell * 0.9) : height, color, dark, inputs: file.inputs, outputs: file.outputs })
-                shape.position.set(center.x - size * 0.37 + cell * (column + 0.5), slabHeight, center.z - size * 0.37 + cell * (row + 0.5))
+                shape.position.set(center.x - size * 0.37 + cell * (column + 0.5), center.y + slabHeight, center.z - size * 0.37 + cell * (row + 0.5) + (modules.length ? size * 0.45 : 0))
                 world.add(world.pickable(shape, { type: "file", id: file.path, group: group.id }))
                 this.groupObjects.get(group.id).objects.push(shape)
                 this.fileObjects.set(file.path, { building: shape, group: group.id, file, height })
@@ -221,7 +313,7 @@ export const overviewView = {
             const center = positions.get(id)
             const size = sizes.get(id)
             const direction = toward.clone().sub(center).setY(0).normalize()
-            return center.clone().add(direction.multiplyScalar(size * 0.5)).setY(2)
+            return center.clone().add(direction.multiplyScalar(size * 0.5)).setY(center.y + 2)
         }
         // one arc per direction between two parts, streams and imports merged; labels appear only when a part is tapped
         const directions = new Map()
@@ -242,23 +334,63 @@ export const overviewView = {
             data.neighborEdges.forEach((edge) => positions.has(edge.to) && (directionFor(edge.from, edge.to).imports += edge.count))
         }
         this.directions = [...directions.values()]
+        // each part's outputs leave from evenly spaced points on its right side, inputs arrive on its left, sorted by the other end's depth
+        const portSlots = new Map()
+        for (const direction of this.directions) {
+            for (const [key, other] of [[`out:${direction.from}`, direction.to], [`in:${direction.to}`, direction.from]]) {
+                if (!portSlots.has(key)) {
+                    portSlots.set(key, [])
+                }
+                portSlots.get(key).push(direction)
+            }
+        }
+        for (const [key, list] of portSlots) {
+            const outgoing = key.startsWith("out:")
+            list.sort((a, b) => (positions.get(outgoing ? a.to : a.from)?.z ?? 0) - (positions.get(outgoing ? b.to : b.from)?.z ?? 0))
+        }
+        const slotOffset = (index, count, size) => (count <= 1 ? 0 : ((index / (count - 1)) - 0.5) * size * 0.7)
         for (const direction of this.directions) {
             if (!positions.has(direction.from) || !positions.has(direction.to)) {
                 continue
             }
             const reverse = directions.has(`${direction.to}|${direction.from}`)
-            const from = edgePoint(direction.from, positions.get(direction.to))
-            const to = edgePoint(direction.to, positions.get(direction.from))
-            const side = new THREE.Vector3().subVectors(to, from).cross(new THREE.Vector3(0, 1, 0)).normalize().multiplyScalar(reverse ? 4 : 0)
-            const height = 6 + from.distanceTo(to) * 0.18
-            const curve = new THREE.CubicBezierCurve3(from, from.clone().add(side).setY(height), to.clone().add(side).setY(height), to)
+            let curve
+            if (layout === "flow" && direction.to.startsWith("ext:")) {
+                const from = positions.get(direction.from).clone().setY(positions.get(direction.from).y + 3)
+                const to = positions.get(direction.to).clone().setY(positions.get(direction.to).y)
+                curve = new THREE.QuadraticBezierCurve3(from, new THREE.Vector3(from.x, to.y, from.z), to)
+            } else if (layout === "flow") {
+                // like the dimos-react graph: leave from the right side, enter on the left side, flat S-curves
+                const fromCenter = positions.get(direction.from)
+                const toCenter = positions.get(direction.to)
+                const outs = portSlots.get(`out:${direction.from}`) ?? []
+                const ins = portSlots.get(`in:${direction.to}`) ?? []
+                const fromZ = fromCenter.z + slotOffset(outs.indexOf(direction), outs.length, sizes.get(direction.from))
+                const toZ = toCenter.z + slotOffset(ins.indexOf(direction), ins.length, sizes.get(direction.to))
+                const from = new THREE.Vector3(fromCenter.x + sizes.get(direction.from) / 2, fromCenter.y + 1.2, fromZ)
+                const to = new THREE.Vector3(toCenter.x - sizes.get(direction.to) / 2 - 0.2, toCenter.y + 1.2, toZ)
+                if (to.x > from.x + 4) {
+                    const half = Math.max((to.x - from.x) / 2, 8)
+                    curve = new THREE.CubicBezierCurve3(from, from.clone().add(new THREE.Vector3(half, 0, 0)), to.clone().add(new THREE.Vector3(-half, 0, 0)), to)
+                } else {
+                    // backwards (feedback): loop out right, over the top, and back in from the left
+                    const lift = 10 + Math.abs(to.x - from.x) * 0.08
+                    curve = new THREE.CubicBezierCurve3(from, from.clone().add(new THREE.Vector3(18, lift, 0)), to.clone().add(new THREE.Vector3(-18, lift, 0)), to)
+                }
+            } else {
+                const from = edgePoint(direction.from, positions.get(direction.to))
+                const to = edgePoint(direction.to, positions.get(direction.from))
+                const side = new THREE.Vector3().subVectors(to, from).cross(new THREE.Vector3(0, 1, 0)).normalize().multiplyScalar(reverse ? 4 : 0)
+                const height = Math.max(from.y, to.y) + 6 + from.distanceTo(to) * 0.18
+                curve = new THREE.CubicBezierCurve3(from, from.clone().add(side).setY(height), to.clone().add(side).setY(height), to)
+            }
             const isNeighbor = direction.to.startsWith("ext:")
             const hasStreams = direction.topics.length > 0
             const weight = direction.topics.length * 2 + Math.sqrt(direction.imports)
             const color = hasStreams ? "#50ce68" : isNeighbor ? (dark ? "#4a5664" : "#b8c2cc") : "#7aa7d9"
-            const tube = flowTube(world, curve, color, { radius: Math.min(1.1, 0.25 + Math.sqrt(weight) * 0.16), speed: hasStreams ? 7 : 0, dash: hasStreams ? 4 : 1e6, opacity: hasStreams ? 0.35 : 0.45 })
+            const tube = flowTube(world, curve, color, isNeighbor ? { radius: 0.12, speed: 0, dash: 1e6, opacity: 0.18, arrow: false } : { radius: Math.min(0.7, 0.22 + Math.sqrt(weight) * 0.1), speed: hasStreams ? 7 : 0, dash: hasStreams ? 4 : 1e6, opacity: hasStreams ? 0.4 : 0.5 })
             this.flowTubes.push({ tube, from: direction.from, to: direction.to })
-            direction.labelAt = curve.getPoint(0.5).add(side.clone().normalize().multiplyScalar(reverse ? 6 : 0)).add(new THREE.Vector3(0, 2, 0))
+            direction.labelAt = curve.getPoint(0.5).add(new THREE.Vector3(0, 2.5, 0))
         }
         world.batch(lines)
         // a faint grid floor under everything, like code-space
@@ -273,6 +405,10 @@ export const overviewView = {
         world.on("hover", (info, event) => {
             if (!info) {
                 showTooltip(null)
+                return
+            }
+            if (info.type === "module") {
+                showTooltip(event, info.module.name, `module · ${info.module.inputs} inputs · ${info.module.outputs} outputs · ~${info.module.lines} lines incl. helpers`)
                 return
             }
             if (info.type === "group") {
@@ -292,12 +428,15 @@ export const overviewView = {
 
         const total = groups.reduce((sum, group) => sum + group.files.length, 0)
         document.querySelector("#scene-title").textContent = data.title
-        document.querySelector("#scene-description").textContent = `${plural(total, "changed file")} in ${plural(groups.length, "part")}, placed by how much they talk to each other. Green moving arcs carry streams, blue arcs are imports. Tap a part to see what each arc carries.`
+        document.querySelector("#scene-description").textContent = `${plural(total, "changed file")} in ${plural(groups.length, "part")}, raised by how much of the repo depends on them (nobody → ground, core → top). Green moving arcs carry streams, blue arcs are imports. Tap a part to see what each arc carries.`
         legend([["--added", "added file"], ["--modified", "modified file"], ["#7aa7d9", "imports between parts"], ["#50ce68", "streams between parts"]])
         document.querySelector("#legend").insertAdjacentHTML("beforeend", `<div style="margin-top:4px;color:var(--muted)">machine with dishes/masts = module · tower = complex class · crate = simple class · tray = util functions · tank = constants · dome = tests · prism = config</div>`)
         this.sourceList(app, document.querySelector("#files"))
         if (!keepCamera) {
-            world.frame(box, { direction: new THREE.Vector3(0, 1.3, 0.8), padding: 1.05 })
+            for (const id of ids) {
+                box.expandByPoint(positions.get(id).clone().add(new THREE.Vector3(0, 8, 0)))
+            }
+            world.frame(box, { direction: new THREE.Vector3(0.12, 0.55, 1), padding: 1.18 })
         }
     },
 

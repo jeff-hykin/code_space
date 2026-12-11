@@ -272,13 +272,12 @@ export const universeView = {
         // height = import depth: foundations (import nothing) stay on the ground, each layer that builds on them floats higher
         const stilts = new LineBatch()
         if (app.filters.heightByDepth && layout !== "tree") {
-            const paths = files.map((file) => file.path)
-            const reversed = model.edges.filter((edge) => onStage.has(edge.from) && onStage.has(edge.to) && !edge.typeOnly).map((edge) => ({ ...edge, from: edge.to, to: edge.from }))
-            const depth = layered(paths, reversed)
-            const step = 4 * scaleUp
+            // floor level = how many files depend on this one (directly or not): unused files on the ground, core at the top
+            const maxDependents = Math.max(1, ...files.map((file) => file.metrics.dependents ?? 0))
+            const top = Math.max(60, Math.sqrt(files.length) * 4) * scaleUp
             for (const building of buildings) {
-                const lift = (depth.get(building.id)?.layer ?? 0) * step
-                if (lift > 0) {
+                const lift = Math.sqrt((building.file.metrics.dependents ?? 0) / maxDependents) * top
+                if (lift > 0.5) {
                     stilts.add([new THREE.Vector3(building.x, building.y, building.z), new THREE.Vector3(building.x, building.y + lift, building.z)], dark ? "#3a4654" : "#b8c2cc", 0.35)
                     building.y += lift
                 }

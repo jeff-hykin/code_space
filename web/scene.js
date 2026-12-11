@@ -406,12 +406,26 @@ export function flowTube(world, curve, color, { radius = 0.35, speed = 6, dash =
     }))
     group.add(dashes)
     if (arrow) {
+        // a slim, flat arrowhead (like an SVG marker) lying in the curve's plane, its tip exactly at the end
         const end = curve.getPointAt(1)
-        const direction = end.clone().sub(curve.getPointAt(Math.max(0, 1 - 2 / length))).normalize()
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(radius * 3.2, radius * 7, 12), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }))
-        cone.position.copy(end.clone().addScaledVector(direction, -radius * 3.5))
-        cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction)
-        group.add(cone)
+        const direction = end.clone().sub(curve.getPointAt(Math.max(0, 1 - 1.5 / length))).normalize()
+        const headLength = Math.max(1.2, radius * 4.5)
+        const headWidth = Math.max(0.8, radius * 3)
+        const shape = new THREE.Shape()
+        shape.moveTo(0, 0)
+        shape.lineTo(-headLength, headWidth / 2)
+        shape.lineTo(-headLength * 0.78, 0)
+        shape.lineTo(-headLength, -headWidth / 2)
+        shape.lineTo(0, 0)
+        const head = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: Math.max(0.15, radius * 0.6), bevelEnabled: false }).translate(0, 0, -Math.max(0.15, radius * 0.6) / 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }))
+        // orient: shape's +x along the direction, its plane facing up
+        const up = Math.abs(direction.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)
+        const side = new THREE.Vector3().crossVectors(up, direction).normalize()
+        const normal = new THREE.Vector3().crossVectors(direction, side).normalize()
+        head.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(direction, side, normal))
+        head.rotateX(Math.PI / 2)
+        head.position.copy(end)
+        group.add(head)
     }
     world.animate((time) => {
         uniforms.time.value = time
