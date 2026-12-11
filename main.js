@@ -58,6 +58,11 @@ async function watchForChanges(resolved, state, firstAnalysis) {
     }
     const watcher = Deno.watchFs(resolved.root, { recursive: true })
     for await (const event of watcher) {
+        if (state.target !== resolved) {
+            // a pasted PR link replaced this target
+            watcher.close()
+            return
+        }
         for (const full of event.paths) {
             const rel = full.slice(resolved.root.length + 1)
             if (/(^|\/)(\.git|\.venv|node_modules|target|__pycache__)\//.test(rel)) {
@@ -84,18 +89,26 @@ await new Command()
     .example("A dimos PR", "code_space 5766 --repo ~/repos/dimos")
     .example("One function", "code_space dimos/mapping/occupancy/inflation.py::simple_inflate")
     .action(async (options, target = ".") => {
-        const resolved = await resolveTarget(target, { repo: options.repo })
-        console.log(`code_space: ${resolved.kind} ${resolved.title}`)
-        let changed = new Map()
-        if (resolved.base) {
-            const { changedFiles } = await import("./lib/git.js")
-            changed = await changedFiles(resolved.repo, resolved.base, resolved.head)
-            console.log(`  ${changed.size} changed files`)
+        /** Resolve and analyze one target; the server calls this again when a PR link is pasted in the page. */
+        const load = async (target) => {
+            const resolved = await resolveTarget(target, { repo: options.repo })
+            console.log(`code_space: ${resolved.kind} ${resolved.title}`)
+            let changed = new Map()
+            if (resolved.base) {
+                const { changedFiles } = await import("./lib/git.js")
+                changed = await changedFiles(resolved.repo, resolved.base, resolved.head)
+                console.log(`  ${changed.size} changed files`)
+            }
+            const analysis = await analyze(resolved.root, { fromGit: !resolved.base, changed, log: (message) => console.log(`  ${message}`) })
+            const python = options.python ?? (await pythonFor(resolved.repo, resolved.root))
+            if (state.upstream) {
+                applyUpstream(analysis.model, state.upstream)
+            }
+            return { root: resolved.root, repo: resolved.repo, target: resolved, analysis, python, visualsPrefix: resolved.repo.split("/").at(-1) }
         }
-        const analysis = await analyze(resolved.root, { fromGit: !resolved.base, changed, log: (message) => console.log(`  ${message}`) })
-        const python = options.python ?? (await pythonFor(resolved.repo, resolved.root))
-        const visualsPrefix = resolved.repo.split("/").at(-1)
-        const state = { root: resolved.root, repo: resolved.repo, target: resolved, analysis, python, port: options.port, host: options.host, visualsPrefix }
+        const state = { port: options.port, host: options.host, load }
+        Object.assign(state, await load(target))
+        const { target: resolved, analysis } = state
         await serve(state)
         if (!resolved.base && options.watch) {
             watchForChanges(resolved, state, analysis)

@@ -215,3 +215,6 @@ body.peeking #scene-caption, body.peeking #walkthrough { display: none }
 .const-names { display: inline-block; text-align: center; font: 600 10px ui-monospace, Menlo, monospace; color: #b79cff; line-height: 1.3 }
 .container-label { display: inline-block; transform: translateX(50%); font-size: 12px; font-weight: 700; color: var(--muted); opacity: .8 }
 .module-name { display: inline-block; font-size: 10px; font-weight: 600; color: var(--text); opacity: .85 }
+#open-pr { display: flex; gap: 6px }
+#open-pr input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; background: var(--bg); color: inherit }
+#open-pr-status { font-size: 12px; margin-top: 4px }

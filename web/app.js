@@ -555,6 +555,26 @@ export async function openDiff(path) {
     dialog.showModal()
 }
 
+/** Paste a PR link (or number): the server analyzes it, then every open page reloads onto it. */
+function bindOpenPr() {
+    const status = $("#open-pr-status")
+    $("#open-pr").onsubmit = async (event) => {
+        event.preventDefault()
+        const target = $("#open-pr-url").value.trim()
+        if (!target) {
+            return
+        }
+        status.hidden = false
+        status.textContent = "Loading… (a big PR takes a minute)"
+        const result = await api("/api/load", { method: "POST", body: JSON.stringify({ target }) }, 1).catch((error) => ({ error: String(error) }))
+        if (result.error) {
+            status.textContent = result.error.split("\n")[0]
+            return
+        }
+        location.href = "/"
+    }
+}
+
 /** The server re-analyzes when files change; reload the model and redraw in place. */
 function listenForUpdates() {
     let source
@@ -565,6 +585,11 @@ function listenForUpdates() {
     }
     source.onmessage = async (event) => {
         const message = JSON.parse(event.data)
+        if (message.type === "target") {
+            // the server switched to another PR: start fresh on its overview
+            location.href = "/"
+            return
+        }
         if (message.type !== "model" || message.version === app.model.version) {
             return
         }
@@ -641,6 +666,7 @@ async function main() {
     app.world.on("background", () => select(null))
     bindSearch()
     bindTour()
+    bindOpenPr()
     select(null)
     listenForUpdates()
     await render()
