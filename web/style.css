@@ -74,7 +74,7 @@ main { grid-column: 2; grid-row: 2; position: relative; min-width: 0; overflow: 
 #legend { position: absolute; right: 14px; bottom: 16px; z-index: 4; background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; font-size: 12px; max-width: 250px }
 #legend div { display: flex; align-items: center; gap: 7px }
 #legend i { width: 14px; height: 10px; border-radius: 3px; display: inline-block; flex: none }
-#loading { position: absolute; inset: 0; display: grid; place-items: center; z-index: 6; color: var(--muted); font-size: 15px; background: color-mix(in srgb, var(--bg) 60%, transparent) }
+#loading { position: absolute; inset: 0; display: grid; place-items: center; z-index: 6; color: var(--muted); font-size: 15px; background: color-mix(in srgb, var(--bg) 60%, transparent); padding: 24px; text-align: center }
 
 body.touring #scene-caption, body.touring #legend { bottom: 150px }
 #walkthrough { position: absolute; left: 50%; transform: translateX(-50%); bottom: 16px; width: min(720px, calc(100% - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 10px 14px; z-index: 5 }
@@ -129,6 +129,8 @@ iframe.visual { width: 100%; height: 480px; border: 1px solid var(--line); borde
 .label3d.folder { font-size: 13px; color: var(--muted); letter-spacing: .02em }
 .label3d.big { font-size: 15px; color: var(--text) }
 .label3d.planet { color: var(--muted); font-weight: 500 }
+.label3d.tree-file { font-weight: 500; font-size: 11px }
+.label3d.tree-file .shift { display: inline-block; transform: translateX(50%) }
 .label3d.topic { font-weight: 500; font-size: 10px; opacity: .9 }
 
 dialog { width: min(1000px, 90vw); max-height: 85vh; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); padding: 0 }

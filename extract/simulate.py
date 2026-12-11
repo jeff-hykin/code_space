@@ -6,6 +6,7 @@ Run with the target repo's own python. Imports only stdlib + numpy up front; the
 
 from __future__ import annotations
 
+import _fallback  # noqa: F401  (snapshots can import generated modules from the checkout)
 import argparse
 import ast
 import asyncio

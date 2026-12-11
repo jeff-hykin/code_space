@@ -8,6 +8,7 @@ checkout has it, so stream topics match what runtime wires up after remappings.
 
 from __future__ import annotations
 
+import _fallback  # noqa: F401  (snapshots can import generated modules from the checkout)
 import argparse
 import contextlib
 import importlib

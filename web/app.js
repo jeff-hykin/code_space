@@ -143,9 +143,17 @@ export async function render() {
         console.error(error)
         $("#scene-title").textContent = "Couldn't draw this view"
         $("#scene-description").textContent = String(error)
+        // keep the reason on screen (the caption can be hidden behind the tour on phones)
+        $("#loading").textContent = `Couldn't draw this view: ${String(error).slice(0, 300)}`
+        app.renderFailed = true
+    }
+    if (token === renderToken && app.renderFailed) {
+        app.renderFailed = false
+        return
     }
     if (token === renderToken) {
         $("#loading").hidden = true
+        $("#loading").textContent = "Loading…"
         if (app.pendingCamera) {
             const { position, target } = app.pendingCamera
             app.world.flight = null
