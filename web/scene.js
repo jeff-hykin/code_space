@@ -190,7 +190,8 @@ export class World {
         return object
     }
 
-    label(text, position, className = "", html = false) {
+    /** `avoid`: objects the label must not cover; it then hangs just below their outline on screen. */
+    label(text, position, className = "", html = false, avoid = null) {
         const element = document.createElement("div")
         element.className = `label3d ${className}`
         if (html) {
@@ -200,10 +201,38 @@ export class World {
         }
         const object = new CSS2DObject(element)
         object.position.copy(position)
+        if (avoid) {
+            const box = new THREE.Box3()
+            for (const target of [avoid].flat()) {
+                box.expandByObject(target)
+            }
+            object.userData.avoid = box
+            object.position.copy(box.getCenter(new THREE.Vector3()))
+            object.center.set(0.5, 0)
+        }
         this.content.add(object)
         // earlier labels win when two overlap on screen
         this.labelList.push(element)
         return object
+    }
+
+    /** Push each avoiding label down by the distance from its anchor to the bottom of its objects' outline on screen. */
+    placeAvoidingLabels() {
+        const height = this.renderer.domElement.clientHeight
+        const point = new THREE.Vector3()
+        this.content.traverse((node) => {
+            const box = node.userData?.avoid
+            if (!box || !node.isCSS2DObject) {
+                return
+            }
+            const anchorY = point.copy(node.position).project(this.camera).y
+            let lowest = anchorY
+            for (let corner = 0; corner < 8; corner++) {
+                point.set(corner & 1 ? box.max.x : box.min.x, corner & 2 ? box.max.y : box.min.y, corner & 4 ? box.max.z : box.min.z).project(this.camera)
+                lowest = Math.min(lowest, point.y)
+            }
+            node.element.style.marginTop = `${Math.round(((anchorY - lowest) / 2) * height) + 4}px`
+        })
     }
 
     /** Hide labels that overlap a higher-priority (earlier) one. */
@@ -341,6 +370,7 @@ export class World {
         }
         this.controls.update()
         this.renderer.render(this.scene, this.camera)
+        this.placeAvoidingLabels()
         this.labels.render(this.scene, this.camera)
         this.frameCount += 1
         if (this.frameCount % 12 === 0) {

@@ -276,7 +276,7 @@ export const overviewView = {
                 machine.position.set(center.x + Math.cos(angle) * spread, center.y + slabHeight, center.z - size * 0.12 + Math.sin(angle) * spread)
                 world.add(world.pickable(machine, { type: "module", id: `${group.id}::${module.name}`, module, group: group.id }))
                 this.groupObjects.get(group.id).objects.push(machine)
-                const moduleLabel = world.label(`<span class="module-name">${escapeHtml(module.name)}</span>`, machine.position.clone().add(new THREE.Vector3(0, machineSize * 1.3, 0)), "planet", true)
+                const moduleLabel = world.label(`<span class="module-name">${escapeHtml(module.name)}</span>`, machine.position, "planet", true, machine)
                 moduleLabel.visible = false
                 this.moduleLabels ??= []
                 this.moduleLabels.push({ label: moduleLabel, group: group.id })
@@ -298,7 +298,7 @@ export const overviewView = {
             const title = isOther ? `other changes (${group.folders.length} folders)` : group.name
             const subtitle = `${group.kind} · ${plural(group.files.length, "file")} · <span style="color:var(--added)">+${fmtCount(group.additions)}</span> <span style="color:var(--deleted)">−${fmtCount(group.deletions)}</span>`
             // just the name until something is selected; the details show in the peek / panel on tap
-            const pill = world.label(`<div class="group-pill"><div class="group-title">${title}</div><div class="group-sub" hidden>${subtitle}</div></div>`, center.clone().add(new THREE.Vector3(0, 2, size * 0.5 + 1)), "group-label", true)
+            const pill = world.label(`<div class="group-pill"><div class="group-title">${title}</div><div class="group-sub" hidden>${subtitle}</div></div>`, center, "group-label", true, [slab, glass, ...this.groupObjects.get(group.id).objects])
             this.groupPills ??= new Map()
             this.groupPills.set(group.id, pill)
             box.expandByPoint(center.clone().add(new THREE.Vector3(-size / 2, 0, -size / 2))).expandByPoint(center.clone().add(new THREE.Vector3(size / 2, 20, size / 2)))
@@ -309,7 +309,7 @@ export const overviewView = {
             const block = new THREE.Mesh(new THREE.BoxGeometry(8, 3, 8).translate(0, 1.5, 0), new THREE.MeshStandardMaterial({ color: dark ? "#2b3440" : "#d5dbe1", transparent: true, opacity: 0.85 }))
             block.position.copy(center)
             world.add(world.pickable(block, { type: "neighbor", id: neighbor.id, neighbor }))
-            world.label(`<div class="group-sub">${neighbor.name} (unchanged)</div>`, center.clone().add(new THREE.Vector3(0, 6, 0)), "group-label", true)
+            world.label(`<div class="group-sub">${neighbor.name} (unchanged)</div>`, center, "group-label", true, block)
             box.expandByPoint(center)
         }
 
@@ -529,7 +529,7 @@ export const overviewView = {
         const ranked = [...files].sort((a, b) => (b.file.additions + b.file.deletions) - (a.file.additions + a.file.deletions)).slice(0, 10)
         for (const entry of ranked) {
             const position = entry.building.position.clone().add(new THREE.Vector3(0, (entry.height ?? 1) + 1.4, 0))
-            this.focusLabels.push(world.label(baseName(entry.file.path), position, "tree-file"))
+            this.focusLabels.push(world.label(baseName(entry.file.path), position, "tree-file", false, entry.building))
         }
     },
 
