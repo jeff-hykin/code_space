@@ -2,7 +2,7 @@
 // constants are tanks, env vars float as beacons, calls arc between buildings, other files are gates at the edge.
 import { THREE, LineBatch, arc, css, flowTube } from "../scene.js"
 import { layered } from "../layouts.js"
-import { heat, baseName, plural, touches, folderColor } from "../util.js"
+import { heat, baseName, plural, touches, folderColor, escapeHtml } from "../util.js"
 import { fileDetail, select, navigate, showTooltip, app as appState } from "../app.js"
 import { legend } from "./universe.js"
 import { piece, room, CATEGORY_LABELS } from "../shapes.js"
@@ -239,15 +239,22 @@ export const fileView = {
             if (!members.length) {
                 continue
             }
-            const z = bounds.min.z - 20 - rowIndex * 11
+            const z = bounds.min.z - 20 - rowIndex * 16
             const y = layout === "calltree" ? bounds.min.y - 10 : 0
             world.label(`<span class="row-head">${CATEGORY_LABELS[row]}</span>`, new THREE.Vector3(bounds.min.x - 14, y + 1, z), "tree-file", true)
             members.forEach((gate, index) => {
-                const x = bounds.min.x + index * 8
+                const x = bounds.min.x + index * 13
                 const shape = piece(row, { size: 4, height: 3.5, color: folderColor(gate.path, dark, 0.45), dark })
                 shape.position.set(x, y, z)
                 world.add(world.pickable(shape, { type: "file", id: gate.path, gate: true }))
-                world.label(nameOfGate.get(gate.path), new THREE.Vector3(x, y + 6, z), "planet")
+                // constants show the names actually imported (MAX_SPEED, ...); the file name is one tap away
+                const imported = (detail.importsDetail ?? []).find((item) => item.path === gate.path)?.names ?? []
+                if (row === "constants" && imported.length) {
+                    const names = imported.slice(0, 4).map((name) => escapeHtml(name.split(" as ").pop())).join("<br>") + (imported.length > 4 ? `<br>+${imported.length - 4} more` : "")
+                    world.label(`<span class="const-names">${names}</span>`, new THREE.Vector3(x, y + 6, z), "planet", true)
+                } else {
+                    world.label(nameOfGate.get(gate.path), new THREE.Vector3(x, y + 6, z), "planet")
+                }
                 gateMeshes.set(gate, new THREE.Vector3(x, y + 3, z))
             })
             rowIndex += 1
@@ -400,7 +407,7 @@ export const fileView = {
             ["#50ce68", "loop ring"], ["--const", "constant"], ["--env", "env var"], ["--keyfile", "file by literal path"],
         ])
         if (!keepCamera) {
-            const frameBox = bounds.clone().expandByPoint(new THREE.Vector3(bounds.min.x - 24, 0, bounds.min.z - 22 - rowIndex * 11)).expandByPoint(new THREE.Vector3(bounds.max.x + 20, 0, bounds.max.z + 12))
+            const frameBox = bounds.clone().expandByPoint(new THREE.Vector3(bounds.min.x - 24, 0, bounds.min.z - 22 - rowIndex * 16)).expandByPoint(new THREE.Vector3(bounds.max.x + 20, 0, bounds.max.z + 12))
             world.frame(frameBox, { direction: layout === "calltree" ? new THREE.Vector3(0, 0.25, 1) : new THREE.Vector3(0.2, 1, 0.9), padding: 1.0 })
         }
         if (!appState.selection || appState.selection.id !== path) {
