@@ -182,6 +182,7 @@ export const blueprintView = {
                 // a soft tube under the pulse line so the pipe reads as a road
                 const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 80, 0.18, 6, false), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false }))
                 world.add(tube)
+                pipeRefs[index].tube = tube
             }
             world.batch(pipes)
             // topic labels at lane height, once per topic
@@ -247,11 +248,12 @@ export const blueprintView = {
             if (!ref) {
                 return 0.5
             }
-            if (!moduleName && !topicName) {
-                return ref.baseAlpha
-            }
+            const focused = !!(moduleName || topicName)
             const hit = topicName ? ref.edge.topic === topicName : ref.edge.from === moduleName || ref.edge.to === moduleName
-            return hit ? 1 : 0.08
+            if (ref.tube) {
+                ref.tube.material.opacity = !focused ? 0.35 : hit ? 0.75 : 0.04
+            }
+            return !focused ? ref.baseAlpha : hit ? 1 : 0.08
         })
         world.on("hover", (info, event) => {
             if (!info) {
