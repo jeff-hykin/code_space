@@ -121,28 +121,24 @@ export const universeView = {
                 }
                 clusters.get(key).push(file)
             }
-            const sorted = [...clusters.entries()].sort((a, b) => b[1].length - a[1].length)
-            let angle = 0
-            let radius = 0
-            app.clusterLabels = []
-            sorted.forEach(([key, members], index) => {
-                const discRadius = Math.sqrt(members.length) * 5.5 * scaleUp
-                radius += index === 0 ? 0 : discRadius * 0.9 + 16
-                angle += index === 0 ? 0 : (discRadius * 2.2 + 14) / Math.max(radius, 1)
-                const cx = Math.cos(angle) * radius
-                const cz = Math.sin(angle) * radius
-                // name a community after the folder most of its files live in
+            // clusters packed as a treemap: the same city, but blocks are groups instead of folders
+            const tree = { name: "", path: "", items: [], children: [] }
+            for (const [key, members] of clusters) {
                 const folderCounts = new Map()
                 members.forEach((file) => folderCounts.set(file.folder, (folderCounts.get(file.folder) ?? 0) + 1))
                 const topFolder = [...folderCounts.entries()].sort((a, b) => b[1] - a[1])[0][0]
-                const name = key.startsWith("community:") ? `${topFolder.split("/").slice(-2).join("/")}${folderCounts.size > 1 ? ` +${folderCounts.size - 1}` : ""}` : `▣ ${key}`
-                members.forEach((file, memberIndex) => {
-                    const r = Math.sqrt(memberIndex + 0.5) * 5 * scaleUp
-                    const theta = memberIndex * 2.39996
-                    buildings.push({ ...buildingOf(file, 6, 6), x: cx + Math.cos(theta) * r, z: cz + Math.sin(theta) * r, y: 0, file, id: file.path, type: "file" })
-                })
-                districts.push({ x: cx - discRadius, z: cz - discRadius, w: discRadius * 2, d: discRadius * 2, level: 1, node: { path: key, name }, round: true })
-            })
+                const name = key.startsWith("community:") ? `${topFolder.split("/").slice(-2).join("/")}${folderCounts.size > 1 ? ` +${folderCounts.size - 1} folders` : ""}` : `▣ ${key}`
+                tree.children.push({ name, path: key, children: [], items: members.map((file) => ({ id: file.path, file, weight: Math.sqrt(file.lines) + 6 })) })
+            }
+            const side = Math.sqrt(files.reduce((sum, file) => sum + Math.sqrt(file.lines) + 6, 0)) * 3.4 * scaleUp
+            const rects = treemap(tree, side, side, { padding: Math.max(1.5, side / 250), header: Math.max(2, side / 160) })
+            for (const [, rect] of rects) {
+                if (rect.item) {
+                    buildings.push({ ...buildingOf(rect.item.file, rect.w, rect.d), x: rect.x + rect.w / 2, z: rect.z + rect.d / 2, y: 0.5, file: rect.item.file, id: rect.item.id, type: "file" })
+                } else if (rect.level > 0) {
+                    districts.push(rect)
+                }
+            }
         } else {
             // galaxy: folders as clusters on a spiral, files in phyllotaxis discs
             const groups = new Map()
