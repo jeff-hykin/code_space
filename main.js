@@ -6,6 +6,17 @@ import { exists } from "jsr:@std/fs@1.0.19"
 import { resolveTarget } from "./lib/git.js"
 import { analyze } from "./lib/analyze.js"
 import { serve } from "./lib/server.js"
+import { upstreamSizes } from "./extract/upstream.js"
+
+/** Upstream code size onto the package planets (keyed by ecosystem + dist name, falling back to the import name). */
+function applyUpstream(model, sizes) {
+    for (const external of model.externals) {
+        const entry = sizes.get(`${external.ecosystem}:${external.name}`) ?? sizes.get(`${external.ecosystem}:${external.importName}`)
+        if (entry) {
+            Object.assign(external, { loc: entry.loc, upstream: entry.repos, languages: entry.languages })
+        }
+    }
+}
 
 async function pythonFor(repo, root) {
     for (const candidate of [join(root, ".venv/bin/python"), join(repo, ".venv/bin/python")]) {
@@ -34,6 +45,9 @@ async function watchForChanges(resolved, state, firstAnalysis) {
         pending.clear()
         try {
             latest = await analyze(resolved.root, { previous: latest, changedPaths, log: (message) => console.log(`  [watch] ${message}`) })
+            if (state.upstream) {
+                applyUpstream(latest.model, state.upstream)
+            }
             await state.update(latest, changedPaths)
             console.log(`  [watch] updated for ${[...changedPaths].slice(0, 3).join(", ")}${changedPaths.size > 3 ? ` +${changedPaths.size - 3}` : ""}`)
         } catch (error) {
@@ -63,6 +77,7 @@ await new Command()
     .arguments("[target:string]")
     .option("-r, --repo <path:string>", "Repository for PR numbers and branch names (default: the current folder).")
     .option("-p, --port <port:number>", "Port to serve on.", { default: 8777 })
+    .option("--host <host:string>", "Address to listen on, e.g. this Mac's Tailscale IP to open it from a phone.", { default: "127.0.0.1" })
     .option("--no-open", "Don't open a browser.")
     .option("--no-watch", "Don't re-analyze when files change (working trees are watched by default).")
     .option("--python <path:string>", "Python used for simulate and blueprint views (default: the repo's .venv).")
@@ -80,12 +95,20 @@ await new Command()
         const analysis = await analyze(resolved.root, { fromGit: !resolved.base, changed, log: (message) => console.log(`  ${message}`) })
         const python = options.python ?? (await pythonFor(resolved.repo, resolved.root))
         const visualsPrefix = resolved.repo.split("/").at(-1)
-        const state = { root: resolved.root, repo: resolved.repo, target: resolved, analysis, python, port: options.port, visualsPrefix }
+        const state = { root: resolved.root, repo: resolved.repo, target: resolved, analysis, python, port: options.port, host: options.host, visualsPrefix }
         await serve(state)
         if (!resolved.base && options.watch) {
             watchForChanges(resolved, state, analysis)
         }
-        const url = `http://127.0.0.1:${options.port}/`
+        // planets get their real size (lines in the upstream repo) in the background; pages redraw when it lands
+        const candidates = analysis.model.externals.filter((external) => !external.stdlib && external.importers > 0).map((external) => ({ name: external.name, ecosystem: external.ecosystem }))
+        upstreamSizes(candidates, { log: (message) => console.log(`  ${message}`) }).then(async (sizes) => {
+            state.upstream = sizes
+            applyUpstream(state.analysis.model, sizes)
+            await state.update(state.analysis, new Set())
+            console.log(`  upstream sizes for ${sizes.size} packages`)
+        }).catch((error) => console.error(`  upstream sizes failed: ${error}`))
+        const url = `http://${options.host}:${options.port}/`
         console.log(`  open ${url}`)
         if (options.open) {
             new Deno.Command("open", { args: [url] }).spawn()

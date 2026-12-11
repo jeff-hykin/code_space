@@ -80,6 +80,7 @@ export function heat(value) {
 }
 
 export const fmtBytes = (bytes) => (bytes === null || bytes === undefined ? "size unknown" : bytes > 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`)
+export const fmtLines = (lines) => (lines >= 1e6 ? `${(lines / 1e6).toFixed(1)}M lines` : lines >= 1e3 ? `${Math.round(lines / 1e3)}k lines` : `${lines} lines`)
 export const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`
 export const baseName = (path) => path.split("/").pop()
 export const escapeHtml = (text) => String(text).replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char])

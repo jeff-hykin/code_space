@@ -1,5 +1,5 @@
 // Inspector panels: a short header first, details behind "show more", source only on request.
-import { h, fill, api, baseName, plural, fmtBytes, touches, escapeHtml } from "./util.js"
+import { h, fill, api, baseName, plural, fmtBytes, fmtLines, touches, escapeHtml } from "./util.js"
 import { fileDetail, navigate, select, openSource, openDiff, showTab } from "./app.js"
 
 /** A list that shows `limit` rows and a "show N more" button. */
@@ -109,7 +109,8 @@ export async function inspectExternal(app, info, panel) {
     fill(panel, 
         h("h2", {}, external.name),
         h("small", {}, external.stdlib ? "standard library" : `${external.ecosystem} package${external.version ? ` ${external.version}` : ""}`),
-        h("div", { class: "stats" }, stat(fmtBytes(external.bytes).replace("size unknown", "?"), "installed"), stat(external.files ?? "?", "files"), stat(importers.length, "importers")),
+        h("div", { class: "stats" }, stat(external.loc ? fmtLines(external.loc).replace(" lines", "") : "?", "lines upstream"), stat(fmtBytes(external.bytes).replace("size unknown", "?"), "installed"), stat(importers.length, "importers")),
+        external.upstream?.length ? h("p", { class: "muted" }, "Code: ", external.upstream.map((repo) => h("a", { href: `https://github.com/${repo}`, target: "_blank" }, repo)).flatMap((link, index) => (index ? [" + ", link] : [link])), external.languages?.length ? ` · ${external.languages.join(", ")}` : "") : null,
         external.declaredIn?.length ? h("p", { class: "muted" }, `Declared in ${external.declaredIn.join(", ")}`) : !external.stdlib ? h("p", { class: "muted" }, "Not declared in any manifest — imported without being a listed dependency.") : null,
         h("h3", {}, "IMPORTED BY"),
         shortList(importers, (path) => row(path, "", () => select({ type: "file", id: path }, { fly: true }))),

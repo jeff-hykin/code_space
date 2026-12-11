@@ -2,7 +2,7 @@
 // env vars and key files as satellites, robots and images standing over their folders.
 import { THREE, LineBatch, arc, instancedBoxes, css } from "../scene.js"
 import { treemap, folderTree, layered, dome, communities } from "../layouts.js"
-import { folderColor, heat, plural, baseName, fmtBytes, hsl } from "../util.js"
+import { folderColor, heat, plural, baseName, fmtBytes, fmtLines, hsl } from "../util.js"
 import { app as appState, select, navigate, showTooltip, startTour, LAYERS } from "../app.js"
 import { placeAssets } from "../assets.js"
 import { userState, slice, groupsOf, groupColor } from "../userstate.js"
@@ -463,7 +463,7 @@ export const universeView = {
             } else if (info.type === "folder") {
                 showTooltip(event, `${info.id}/`, info.info ? `${plural(info.info.files, "file")} · ${info.info.lines} lines${info.info.cycles ? ` · ${plural(info.info.cycles, "cycle")}` : ""}` : "")
             } else if (info.type === "external") {
-                showTooltip(event, info.external.name, `${info.external.stdlib ? "standard library" : fmtBytes(info.external.bytes)} · used by ${plural(info.importers, "file")}`)
+                showTooltip(event, info.external.name, `${info.external.stdlib ? "standard library" : info.external.loc ? `~${fmtLines(info.external.loc)} upstream` : fmtBytes(info.external.bytes)} · used by ${plural(info.importers, "file")}`)
                 focusOn(info.id)
             } else if (info.type === "env" || info.type === "keyfile") {
                 showTooltip(event, info.item.name, `${info.type === "env" ? "environment variable" : "file read"} · ${plural(info.item.readers.length, "reader")}`)
@@ -494,7 +494,7 @@ export const universeView = {
         legend([
             ...(changes ? [["--added", "added"], ["--modified", "modified"], ["--deleted", "deleted"]] : []),
             ["--danger", "import cycle (ring / red arc)"],
-            ["#c9b37e", "package planet (size = installed size)"],
+            ["#c9b37e", "package planet (size = lines of code upstream)"],
             ["--env", "env var"], ["--keyfile", "file read by literal path"],
         ])
 
@@ -561,10 +561,11 @@ function aggregateTangle(path, folders) {
     return inside.reduce((sum, folder) => sum + folder.tangle * folder.files, 0) / Math.max(1, files)
 }
 
-const planetSize = (external) => external.bytes ?? (external.importers * 2e5)
+// lines of code upstream when known (torch, opencv are huge), else installed size converted to a rough line count
+const planetLines = (external) => external.loc ?? (external.bytes ? external.bytes / 60 : external.stdlib ? 5e3 : 2e4)
+const planetSize = (external) => planetLines(external)
 function planetRadius(external, span) {
-    const bytes = external.bytes ?? (external.stdlib ? 4e5 : 1.5e6)
-    return Math.max(span * 0.01, Math.min(span * 0.08, Math.cbrt(bytes) * span * 0.00013))
+    return Math.max(span * 0.008, Math.min(span * 0.09, Math.cbrt(planetLines(external)) * span * 0.00045))
 }
 function planetColor(external, dark) {
     if (external.stdlib) {
