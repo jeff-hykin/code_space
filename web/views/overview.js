@@ -486,6 +486,9 @@ export const overviewView = {
             if (sub) {
                 sub.hidden = id !== groupId
             }
+            // quiet text until tapped; the tapped part gets the full pill, the others fade further
+            pill.element.querySelector(".group-pill")?.classList.toggle("selected", id === groupId)
+            pill.element.classList.toggle("dimmed", Boolean(groupId) && id !== groupId)
         }
         for (const entry of this.moduleLabels ?? []) {
             entry.label.visible = entry.group === groupId
