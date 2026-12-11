@@ -107,10 +107,14 @@ async function loadRobot(world, asset, district) {
     const manager = new THREE.LoadingManager()
     const loader = new URDFLoader(manager)
     loader.parseCollision = false
+    let loaded = 0
     loader.loadMeshCb = (path, meshManager, done) => {
         const name = path.split("/").pop()
         const url = `/api/mesh?urdf=${encodeURIComponent(asset.path)}&ref=${encodeURIComponent(path.replace(/^.*?meshes\//, "meshes/"))}`
-        loadMesh(url, name).then((object) => done(object ?? new THREE.Object3D())).catch(() => done(new THREE.Object3D()))
+        loadMesh(url, name).then((object) => {
+            loaded += object ? 1 : 0
+            done(object ?? new THREE.Object3D())
+        }).catch(() => done(new THREE.Object3D()))
     }
     const text = await (await fetch(`/repo/${asset.path}`)).text()
     const robot = loader.parse(text)
@@ -118,14 +122,26 @@ async function loadRobot(world, asset, district) {
     robot.rotation.x = -Math.PI / 2
     const holder = new THREE.Group()
     holder.add(robot)
+    let finished = false
     manager.onLoad = () => {
+        if (finished) {
+            return
+        }
+        finished = true
+        if (!loaded) {
+            // the URDF's meshes aren't in the repo (e.g. downloaded at runtime): say so instead of an invisible robot
+            world.label(`🤖 ${asset.robot ?? asset.path.split("/").pop()} (meshes not in repo)`, new THREE.Vector3(district.x + district.w / 2, 6, district.z + district.d / 2), "folder")
+            return
+        }
         robot.traverse((node) => {
             if (node.isMesh) {
                 node.material = new THREE.MeshStandardMaterial({ color: "#d8dee6", roughness: 0.45, metalness: 0.25 })
             }
         })
-        // a robot stands over its folder: about as tall as the district is wide
-        standOn(world, holder, district, 0.75, asset)
+        // a robot stands over its folder, towering over the file buildings
+        const tower = Math.max(district.w, district.d) < 40 ? Math.max(40, Math.max(district.w, district.d) * 2.2) / Math.max(district.w, district.d) : 1.1
+        standOn(world, holder, district, tower, asset)
+        world.robots = [...(world.robots ?? []).filter((robot) => robot.object.parent), { asset, object: holder }]
         world.label(`🤖 ${asset.robot ?? asset.path.split("/").pop()}`, new THREE.Vector3(district.x + district.w / 2, new THREE.Box3().setFromObject(holder).max.y + 3, district.z + district.d / 2), "folder big")
         // a slow idle sway so it reads as a robot, not a statue
         const joints = Object.values(robot.joints ?? {}).filter((joint) => joint.jointType === "revolute").slice(0, 12)

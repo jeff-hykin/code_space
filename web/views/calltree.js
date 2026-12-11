@@ -185,7 +185,7 @@ export const callTreeView = {
         if (!keepCamera) {
             world.frame(box.expandByScalar(8), { direction: layout === "radial" ? new THREE.Vector3(0, 1.2, 0.8) : new THREE.Vector3(0.1, 0.15, 1), padding: 1.05 })
         }
-        select({ type: "symbol", id: rootId, path: route.path, qualname: route.symbol })
+        select({ type: "symbol", id: rootId, path: route.path, qualname: route.symbol }, { quiet: true })
     },
 
     highlight(app, info) {

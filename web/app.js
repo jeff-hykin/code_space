@@ -1,6 +1,6 @@
 // App shell: state, routing between views, explorer controls, inspector tabs, tooltip, search, tour.
 import { World, THREE } from "./scene.js"
-import { $, h, api, baseName, plural, escapeHtml } from "./util.js"
+import { $, h, fill, api, baseName, plural, escapeHtml } from "./util.js"
 import { universeView } from "./views/universe.js"
 import { fileView } from "./views/file.js"
 import { callTreeView } from "./views/calltree.js"
@@ -123,6 +123,10 @@ export async function render() {
     $("#loading").hidden = false
     if (!sameView) {
         showTab("inspect")
+        // a new place starts with nothing selected (views that focus something select it themselves)
+        if (app.selection) {
+            select(null, { quiet: true })
+        }
     }
     try {
         app.world.clear()
@@ -159,7 +163,7 @@ function renderViewTabs() {
     if (app.model.isDimos) {
         tabs.push(["blueprint", "Blueprints"])
     }
-    $("#views").replaceChildren(...tabs.map(([view, label]) => h("button", {
+    fill($("#views"), ...tabs.map(([view, label]) => h("button", {
         class: app.route.view === view ? "active" : "",
         onclick: () => navigate(view === "blueprint" ? { view, name: app.route.view === "blueprint" ? app.route.name : undefined } : view === "file" || view === "function" ? app.route : { view }),
     }, label)))
@@ -177,12 +181,12 @@ function renderBreadcrumbs() {
     if (route.view === "blueprint" && route.name) {
         crumbs.push(h("span", {}, "›"), h("button", {}, `blueprint ${route.name}`))
     }
-    $("#breadcrumbs").replaceChildren(...crumbs)
+    fill($("#breadcrumbs"), ...crumbs)
 }
 
 function renderControls(view) {
     const layerKeys = view.layers(app, app.route)
-    $("#layers").replaceChildren(...layerKeys.map((key) => {
+    fill($("#layers"), ...layerKeys.map((key) => {
         const layer = LAYERS[key]
         const input = h("input", { type: "checkbox", checked: app.layers[key], onchange: (event) => { app.layers[key] = event.target.checked; refresh() } })
         return h("label", {}, input, h("i", { style: { background: layer.color } }), layer.label)
@@ -190,9 +194,9 @@ function renderControls(view) {
     const layouts = view.layouts(app, app.route)
     const current = app.layout[app.route.view] ?? layouts[0][0]
     app.layout[app.route.view] = current
-    $("#layouts").replaceChildren(...layouts.map(([key, label]) => h("button", { class: key === current ? "active" : "", onclick: () => { app.layout[app.route.view] = key; app.keepCamera = false; render() } }, label)))
+    fill($("#layouts"), ...layouts.map(([key, label]) => h("button", { class: key === current ? "active" : "", onclick: () => { app.layout[app.route.view] = key; app.keepCamera = false; render() } }, label)))
     const filterKeys = view.filters(app, app.route)
-    $("#filters").replaceChildren(...filterKeys.map((key) => {
+    fill($("#filters"), ...filterKeys.map((key) => {
         const filter = FILTERS[key]
         const input = h("input", { type: "checkbox", checked: app.filters[key], onchange: (event) => { app.filters[key] = event.target.checked; refresh() } })
         return h("label", { title: filter.title ?? "" }, input, filter.label)
@@ -209,7 +213,7 @@ function renderSourceList(view) {
     const files = app.model.files.filter((file) => (changedOnly ? file.changed : true) && !(app.filters.hideTests && file.isTest && !file.changed))
     $("#file-count").textContent = plural(files.length, "file")
     const container = $("#files")
-    container.replaceChildren()
+    fill(container, )
     // folders collapsed except the ones holding changed files or the selection
     const groups = new Map()
     for (const file of files) {
@@ -233,14 +237,21 @@ function renderSourceList(view) {
 }
 
 /** Select something (from the scene, the explorer or the tour) and show it in the inspector. */
-export async function select(info, { fly = false } = {}) {
+const isPhone = () => matchMedia("(max-width: 820px)").matches
+
+export async function select(info, { fly = false, quiet = false } = {}) {
     app.selection = info
+    // phones: a selection opens the details sheet, tapping empty space closes it
+    if (isPhone() && !quiet) {
+        $("#inspector").classList.toggle("open", !!info)
+        $("#explorer").classList.remove("open")
+    }
     const view = VIEWS[app.route.view]
     view.highlight?.(app, info, { fly })
     showTab("inspect")
     const panel = $("#tab-inspect")
     if (!info) {
-        panel.replaceChildren(h("div", { class: "empty" }, "Hover anything for a name. Click for details. Double-click to go inside."))
+        fill(panel, h("div", { class: "empty" }, "Hover anything for a name. Click for details. Double-click to go inside."))
         return
     }
     const inspectors = { file: inspectFile, folder: inspectFolder, symbol: inspectSymbol, external: inspectExternal, env: inspectEnv, keyfile: inspectKeyFile, asset: inspectAsset }
@@ -291,7 +302,7 @@ async function renderVisualTab() {
     const path = app.selection?.path ?? app.selection?.id?.split("::")[0] ?? app.route.path
     const has = path && app.model.visuals.includes(path)
     if (!has) {
-        panel.replaceChildren(
+        fill(panel, 
             h("div", { class: "empty" }, path ? `No custom visual for ${baseName(path)} yet.` : "Select a file."),
             h("h3", {}, "ADD ONE"),
             h("p", { class: "muted" }, "An agent can write ", h("code", {}, `.code_space/visuals/${path ?? "<path>"}.html`), " in the repo (or next to the file as ", h("code", {}, `${baseName(path ?? "file.py")}.visual.html`), "). It shows up here on the next run. The page receives the file's symbols and source by postMessage and can call simulate()."),
@@ -300,7 +311,7 @@ async function renderVisualTab() {
         return
     }
     const frame = h("iframe", { class: "visual", src: `/api/visual?path=${encodeURIComponent(path)}`, sandbox: "allow-scripts allow-same-origin" })
-    panel.replaceChildren(h("h2", {}, baseName(path)), h("p", { class: "muted" }, "Custom visual (agent-authored)"), frame)
+    fill(panel, h("h2", {}, baseName(path)), h("p", { class: "muted" }, "Custom visual (agent-authored)"), frame)
     frame.addEventListener("load", async () => {
         const detail = await fileDetail(path)
         frame.contentWindow.postMessage({ type: "code_space:file", path, detail, selection: app.selection }, "*")
@@ -325,12 +336,12 @@ async function renderDiscuss() {
     const panel = $("#tab-discuss")
     const piece = app.selection ? `${app.selection.type}:${app.selection.id}` : null
     if (!piece) {
-        panel.replaceChildren(h("div", { class: "empty" }, "Select something to discuss it."))
+        fill(panel, h("div", { class: "empty" }, "Select something to discuss it."))
         return
     }
     const comments = await api(`/api/comments?piece=${encodeURIComponent(piece)}`)
     const textarea = h("textarea", { placeholder: "Question or suggested change" })
-    panel.replaceChildren(
+    fill(panel, 
         h("h2", {}, app.selection.id),
         h("p", { class: "muted" }, "Comments are saved to .code_space/comments.json in the repo, so an agent can read them."),
         ...comments.map((comment) => h("div", { class: "comment" }, comment.body, h("small", {}, new Date(comment.at).toLocaleString()))),
@@ -352,7 +363,7 @@ function bindSearch() {
         }
         const files = app.model.files.filter((file) => file.path.toLowerCase().includes(query)).slice(0, 8)
         const symbols = app.model.symbols.filter(([, qualname]) => qualname.toLowerCase().includes(query)).slice(0, 14)
-        results.replaceChildren(
+        fill(results, 
             ...files.map((file) => h("button", { onclick: () => { results.hidden = true; navigate({ view: "file", path: file.path }) } }, file.path)),
             ...symbols.map(([path, qualname, kind]) => h("button", { onclick: () => { results.hidden = true; navigate(kind === "function" || kind === "method" ? { view: "function", path, symbol: qualname } : { view: "file", path }) } }, `${qualname}  `, h("small", { style: { display: "inline" } }, `${kind} · ${path}`))),
         )
@@ -372,6 +383,7 @@ export function startTour(label, note, steps) {
     $("#tour-label").textContent = label
     $("#tour-note").textContent = note
     $("#walkthrough").hidden = false
+    document.body.classList.add("touring")
     // the first step only shows its text; the camera stays on the overview until Next/Play
     showStep(0, { quiet: true })
 }
@@ -386,7 +398,7 @@ function showStep(index, { quiet = false } = {}) {
     $("#step-number").textContent = String(tour.index + 1)
     $("#step-title").textContent = step.title
     $("#step-detail").textContent = step.detail
-    $("#step-dots").replaceChildren(...tour.steps.map((_, dot) => h("i", { class: dot === tour.index ? "on" : "", onclick: () => showStep(dot) })))
+    fill($("#step-dots"), ...tour.steps.map((_, dot) => h("i", { class: dot === tour.index ? "on" : "", onclick: () => showStep(dot) })))
     if (!quiet) {
         select(step.select, { fly: true })
     }
@@ -397,6 +409,7 @@ function bindTour() {
     $("#next").onclick = () => showStep(app.tour.index + 1)
     $("#close-tour").onclick = () => {
         $("#walkthrough").hidden = true
+        document.body.classList.remove("touring")
         clearInterval(app.tourTimer)
     }
     $("#play").onclick = () => {
@@ -423,7 +436,7 @@ export async function openSource(path, from, to, highlight = []) {
     $("#source-title").textContent = path
     $("#source-meta").textContent = from ? `lines ${from}–${to}` : `${result.total} lines`
     const code = $("#source-code")
-    code.replaceChildren(...(result.text ?? "").split("\n").map((line, index) => {
+    fill(code, ...(result.text ?? "").split("\n").map((line, index) => {
         const number = index + 1
         const changed = highlight.some(([a, b]) => a <= number && number <= b)
         return h("div", { id: `L${number}`, class: changed ? "add" : "", style: from && number >= from && number <= to ? { background: "var(--selected)" } : {} }, h("span", { class: "muted", style: { display: "inline-block", width: "44px", userSelect: "none" } }, number), line)
@@ -439,7 +452,7 @@ export async function openDiff(path) {
     const { diff } = await api(`/api/diff?path=${encodeURIComponent(path)}`)
     $("#source-title").textContent = `${path} (diff)`
     $("#source-meta").textContent = app.model.target.title
-    $("#source-code").replaceChildren(...(diff || "No changes").split("\n").map((line) => h("div", { class: line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : "" }, line || " ")))
+    fill($("#source-code"), ...(diff || "No changes").split("\n").map((line) => h("div", { class: line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : "" }, line || " ")))
     dialog.showModal()
 }
 
@@ -503,6 +516,12 @@ async function main() {
         app.world.applyTheme()
         refresh()
     }
+    $("#toggle-explorer").onclick = () => {
+        $("#explorer").classList.toggle("open")
+        $("#inspector").classList.remove("open")
+    }
+    $("#toggle-inspector").onclick = () => $("#inspector").classList.toggle("open")
+    $("#sheet-handle").onclick = () => $("#inspector").classList.remove("open")
     for (const close of document.querySelectorAll("[data-close]")) {
         close.onclick = () => close.closest("dialog").close()
     }

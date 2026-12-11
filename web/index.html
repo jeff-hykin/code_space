@@ -20,6 +20,7 @@
 </head>
 <body>
     <header>
+        <button id="toggle-explorer" class="mobile-only" aria-label="Controls and files">☰</button>
         <div class="brand">
             <span class="brand-mark">◈</span>
             <div><strong>code_space</strong><small id="target-title"></small></div>
@@ -28,6 +29,7 @@
         <div class="header-actions">
             <label class="search"><span>⌕</span><input id="search" type="search" placeholder="Find a file or function" autocomplete="off"></label>
             <button id="theme" title="Light / dark">◐</button>
+            <button id="toggle-inspector" class="mobile-only" aria-label="Details">ⓘ</button>
         </div>
     </header>
 
@@ -67,6 +69,7 @@
     </main>
 
     <aside id="inspector">
+        <div class="sheet-handle mobile-only" id="sheet-handle"></div>
         <div class="inspector-tabs" role="tablist">
             <button data-tab="inspect" aria-selected="true">Inspect</button>
             <button data-tab="simulate" aria-selected="false">Simulate</button>

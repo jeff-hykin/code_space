@@ -1,12 +1,12 @@
 // Inspector panels: a short header first, details behind "show more", source only on request.
-import { h, api, baseName, plural, fmtBytes, touches, escapeHtml } from "./util.js"
+import { h, fill, api, baseName, plural, fmtBytes, touches, escapeHtml } from "./util.js"
 import { fileDetail, navigate, select, openSource, openDiff, showTab } from "./app.js"
 
 /** A list that shows `limit` rows and a "show N more" button. */
 function shortList(items, render, limit = 6) {
     const container = h("div", { class: "list" })
     const draw = (count) => {
-        container.replaceChildren(...items.slice(0, count).map(render))
+        fill(container, ...items.slice(0, count).map(render))
         if (items.length > count) {
             container.append(h("button", { class: "more", onclick: () => draw(items.length) }, `show ${items.length - count} more`))
         }
@@ -23,17 +23,17 @@ export async function inspectFile(app, info, panel) {
     const path = info.id
     const node = app.filesByPath.get(path)
     if (!node) {
-        panel.replaceChildren(h("div", { class: "empty" }, path))
+        fill(panel, h("div", { class: "empty" }, path))
         return
     }
-    panel.replaceChildren(h("h2", {}, baseName(path)), h("small", {}, path), h("div", { class: "empty" }, "Loading…"))
+    fill(panel, h("h2", {}, baseName(path)), h("small", {}, path), h("div", { class: "empty" }, "Loading…"))
     const detail = node.changed === "deleted" ? { symbols: [], imports: [], env: [], files: [], hardcoded: [], consts: [], callers: [] } : await fileDetail(path)
     const imports = app.model.edges.filter((edge) => edge.from === path)
     const importedBy = app.model.edges.filter((edge) => edge.to === path)
     const externals = app.model.externalEdges.filter((edge) => edge.from === path)
     const symbols = (detail.symbols ?? []).filter((symbol) => symbol.kind !== "impl")
     const changedSymbols = symbols.filter((symbol) => touches(node.changedLines, symbol.line, symbol.endLine ?? symbol.line))
-    panel.replaceChildren(
+    fill(panel, 
         h("h2", {}, baseName(path)),
         h("small", {}, path),
         h("div", { style: { margin: "6px 0" } },
@@ -89,7 +89,7 @@ export async function inspectFolder(app, info, panel) {
         }
     }
     const cycles = new Set(files.map((file) => file.cycle).filter((cycle) => cycle !== null))
-    panel.replaceChildren(
+    fill(panel, 
         h("h2", {}, `${info.id}/`),
         h("small", {}, "folder"),
         h("div", { class: "stats" }, stat(files.length, "files"), stat(files.reduce((sum, file) => sum + file.lines, 0), "lines"), stat(cycles.size, "cycles"), stat(folder ? Math.round(folder.tangle * 100) : "—", "tangle %"), stat(outbound.size, "uses folders"), stat(inbound.size, "used by")),
@@ -106,7 +106,7 @@ export async function inspectFolder(app, info, panel) {
 export async function inspectExternal(app, info, panel) {
     const external = info.external ?? app.model.externals.find((candidate) => candidate.id === info.id)
     const importers = [...new Set(app.model.externalEdges.filter((edge) => edge.to === external.id).map((edge) => edge.from))]
-    panel.replaceChildren(
+    fill(panel, 
         h("h2", {}, external.name),
         h("small", {}, external.stdlib ? "standard library" : `${external.ecosystem} package${external.version ? ` ${external.version}` : ""}`),
         h("div", { class: "stats" }, stat(fmtBytes(external.bytes).replace("size unknown", "?"), "installed"), stat(external.files ?? "?", "files"), stat(importers.length, "importers")),
@@ -118,7 +118,7 @@ export async function inspectExternal(app, info, panel) {
 
 export async function inspectEnv(app, info, panel) {
     const item = info.item ?? app.model.env.find((env) => env.id === info.id)
-    panel.replaceChildren(
+    fill(panel, 
         h("h2", {}, item.name),
         h("small", {}, "environment variable"),
         h("p", { class: "muted" }, `Read in ${plural(item.readers.length, "place")}. Defaults differ between readers when they disagree below.`),
@@ -129,7 +129,7 @@ export async function inspectEnv(app, info, panel) {
 
 export async function inspectKeyFile(app, info, panel) {
     const item = info.item ?? app.model.keyFiles.find((file) => file.id === info.id)
-    panel.replaceChildren(
+    fill(panel, 
         h("h2", {}, item.path ?? item.name),
         h("small", {}, "file opened by a literal path"),
         h("h3", {}, "OPENED BY"),
@@ -139,7 +139,7 @@ export async function inspectKeyFile(app, info, panel) {
 
 export async function inspectAsset(app, info, panel) {
     const asset = info.asset
-    panel.replaceChildren(
+    fill(panel, 
         h("h2", {}, baseName(asset.path)),
         h("small", {}, asset.path),
         h("div", { style: { margin: "6px 0" } }, chip(asset.kind)),
@@ -155,7 +155,7 @@ export async function inspectSymbol(app, info, panel) {
     const detail = await fileDetail(path)
     const symbol = (detail.symbols ?? []).find((candidate) => candidate.qualname === qualname)
     if (!symbol) {
-        panel.replaceChildren(h("h2", {}, qualname), h("p", { class: "muted" }, `Defined outside the analyzed code (${path || "unknown"}).`))
+        fill(panel, h("h2", {}, qualname), h("p", { class: "muted" }, `Defined outside the analyzed code (${path || "unknown"}).`))
         return
     }
     const node = app.filesByPath.get(path)
@@ -166,7 +166,7 @@ export async function inspectSymbol(app, info, panel) {
     const internalCallers = Object.entries(detail.calls ?? {}).filter(([, list]) => list.some((call) => call.target === info.id)).map(([from]) => `${path}::${from}`)
     const signature = symbol.kind === "function" || symbol.kind === "method" ? `${symbol.isAsync ? "async " : ""}${symbol.name}(${symbol.params.map((param) => `${param.name}${param.type ? `: ${param.type}` : ""}`).join(", ")})${symbol.returns ? ` -> ${symbol.returns}` : ""}` : `${symbol.kind} ${symbol.name}${symbol.bases?.length ? `(${symbol.bases.join(", ")})` : ""}`
     const snippet = h("pre", { class: "snippet" }, "…")
-    panel.replaceChildren(
+    fill(panel, 
         h("h2", {}, symbol.qualname),
         h("small", {}, `${path}:${symbol.line}`),
         h("div", { style: { margin: "6px 0" } }, chip(symbol.kind), changed ? chip("changed", "modified") : null, symbol.decorators?.slice(0, 3).map((decorator) => chip(`@${decorator.slice(0, 24)}`))),

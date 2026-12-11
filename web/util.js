@@ -107,3 +107,9 @@ export function topicColor(topic, dark = true) {
 
 /** Does any changed line range touch [start, end]? */
 export const touches = (ranges, start, end) => (ranges ?? []).some(([a, b]) => a <= end && b >= start)
+
+/** replaceChildren, skipping null/false (conditional sections) instead of printing "null". */
+export function fill(element, ...children) {
+    element.replaceChildren(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false))
+    return element
+}

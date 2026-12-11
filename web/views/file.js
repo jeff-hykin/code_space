@@ -362,7 +362,7 @@ export const fileView = {
             world.frame(frameBox, { direction: layout === "calltree" ? new THREE.Vector3(0, 0.25, 1) : new THREE.Vector3(0.2, 1, 0.9), padding: 1.0 })
         }
         if (!appState.selection || appState.selection.id !== path) {
-            select({ type: "file", id: path })
+            select({ type: "file", id: path }, { quiet: true })
         }
     },
 

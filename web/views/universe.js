@@ -198,7 +198,7 @@ export const universeView = {
                 const isBack = edge.back || edge.inCycle
                 const touchesChange = app.filesByPath.get(edge.from)?.changed || target?.changed
                 const color = isBack ? css("--danger") : touchesChange && changes ? css("--accent") : (dark ? "#6f8fb3" : "#5d7ea3")
-                const baseAlpha = isBack ? 0.75 : changes ? (touchesChange ? 0.8 : 0.25) : edge.typeOnly ? 0.08 : 0.2
+                const baseAlpha = isBack ? 0.75 : changes ? (touchesChange ? 0.8 : 0.25) : app.filters.bigOnly ? 0.45 : edge.typeOnly ? 0.08 : 0.2
                 const lift = layout === "tree" ? (isBack ? 0.6 : 0.12) : 0.32
                 const index = importLines.add(arc(from, to, lift, 20), color, baseAlpha)
                 edgeRefs[index] = { edge, baseAlpha }
@@ -403,6 +403,13 @@ export const universeView = {
 
     /** Fly to a folder's block (used by tours and scripted screenshots). */
     focusFolder(app, path, { distance = 1 } = {}) {
+        const robot = (app.world.robots ?? []).find((candidate) => candidate.object.parent && candidate.asset.folder.startsWith(path))
+        if (robot) {
+            const box = new THREE.Box3().setFromObject(robot.object)
+            box.expandByScalar(box.getSize(new THREE.Vector3()).y * 0.6 * distance)
+            app.world.frame(box, { direction: new THREE.Vector3(0.4, 0.35, 1) })
+            return robot.asset.path
+        }
         const item = this.slabItems?.find((candidate) => candidate.id === path) ?? this.slabItems?.filter((candidate) => path.startsWith(candidate.id)).sort((a, b) => b.id.length - a.id.length)[0]
         if (item) {
             const size = Math.max(item.w, item.d) * distance

@@ -2,7 +2,7 @@
 // each input a dish; every topic gets its own altitude lane so the flow untangles in height. RPC references are arches.
 import { THREE, LineBatch, css } from "../scene.js"
 import { layered } from "../layouts.js"
-import { h, api, folderColor, topicColor, plural, baseName } from "../util.js"
+import { h, fill, api, folderColor, topicColor, plural, baseName } from "../util.js"
 import { select, navigate, showTooltip, app as appState } from "../app.js"
 import { legend } from "./universe.js"
 
@@ -21,7 +21,7 @@ export const blueprintView = {
         const rows = h("div")
         const draw = () => {
             const query = filter.value.toLowerCase()
-            rows.replaceChildren(...list.filter((item) => item.name.includes(query)).map((item) => h("div", {
+            fill(rows, ...list.filter((item) => item.name.includes(query)).map((item) => h("div", {
                 class: `file ${item.changed ? "modified" : ""} ${item.name === app.route.name ? "selected" : ""}`,
                 title: `${item.file ?? ""}`,
                 onclick: () => navigate({ view: "blueprint", name: item.name }),
@@ -29,7 +29,7 @@ export const blueprintView = {
         }
         filter.addEventListener("input", draw)
         draw()
-        container.replaceChildren(filter, rows)
+        fill(container, filter, rows)
     },
 
     async list(app) {
@@ -285,7 +285,7 @@ export const blueprintView = {
             ["#dc97ec", "RPC reference"], ["--danger", "input nobody publishes"], ["--modified", "module changed in this PR"],
         ])
         if (!keepCamera) {
-            world.frame(box, { direction: new THREE.Vector3(-0.2, 0.55, 1), padding: 0.82 })
+            world.frame(box, { direction: new THREE.Vector3(-0.2, 0.55, 1), padding: 0.95 })
         }
     },
 
@@ -295,7 +295,7 @@ export const blueprintView = {
             const inputs = module.streams.filter((stream) => stream.direction === "in")
             const outputs = module.streams.filter((stream) => stream.direction !== "in")
             const streamRow = (stream) => h("button", { onclick: () => this.focusOn?.(null, topicOf(stream)) }, h("span", {}, stream.name), h("small", {}, `${topicOf(stream) !== stream.name ? `${topicOf(stream)} · ` : ""}${shortType(stream.type)}`))
-            panel.replaceChildren(
+            fill(panel, 
                 h("h2", {}, module.class.split(".").pop()),
                 h("small", {}, `${module.name}${module.file ? ` · ${module.file}:${module.line ?? ""}` : ""}`),
                 module.summary || module.doc ? h("p", {}, (module.summary || module.doc).split("\n")[0]) : null,
@@ -312,7 +312,7 @@ export const blueprintView = {
         }
         if (info.type === "port") {
             const topic = info.topic
-            panel.replaceChildren(
+            fill(panel, 
                 h("h2", {}, topic.name),
                 h("small", {}, `topic · ${topic.type ?? ""}`),
                 h("h3", {}, "PUBLISHED BY"), h("div", { class: "list" }, topic.publishers.map((item) => h("button", {}, h("span", {}, item.module), h("small", {}, item.stream.name)))),
