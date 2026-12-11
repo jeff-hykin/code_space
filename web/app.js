@@ -38,6 +38,7 @@ export const FILTERS = {
     heightByDepth: { label: "Height = how many depend on it", title: "Files nobody imports sit on the ground; files everything depends on (core) float at the top" },
     neighbors: { label: "Show neighbors (tap to pin)" },
     showUnchanged: { label: "Show unchanged code it uses" },
+    printedLabels: { label: "Print names on the boxes", title: "Names printed on walls, floors and lids instead of floating labels" },
 }
 
 export const app = {
@@ -45,7 +46,7 @@ export const app = {
     world: null,
     route: { view: "universe" },
     layers: { imports: true, calls: true, env: true, consts: true, structure: true, externals: true, topics: true, rpc: true, assets: true },
-    filters: { hideTests: true, bigOnly: false, hideStdlib: true, changedOnly: false, hardcoded: false, tangles: false, complexity: false, callers: false, heightByDepth: false, neighbors: true, showUnchanged: true },
+    filters: { hideTests: true, bigOnly: false, hideStdlib: true, changedOnly: false, hardcoded: false, tangles: false, complexity: false, callers: false, heightByDepth: false, neighbors: true, showUnchanged: false, printedLabels: false },
     layout: {},
     selection: null,
     fileCache: new Map(),

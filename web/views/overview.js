@@ -25,12 +25,33 @@ function roundedSlab(width, height, radius) {
     return geometry
 }
 
+/** Text printed on a surface: a flat plane facing +z (rotate it to lay it on a floor/ceiling), `height` world units tall, at most `maxWidth` wide. */
+function printedText(text, { height, maxWidth, color, weight = 700 }) {
+    const canvas = document.createElement("canvas")
+    const context = canvas.getContext("2d")
+    const font = `${weight} 96px system-ui, sans-serif`
+    context.font = font
+    canvas.width = Math.ceil(context.measureText(text).width) + 24
+    canvas.height = 128
+    context.font = font
+    context.fillStyle = color
+    context.textBaseline = "middle"
+    context.fillText(text, 12, 68)
+    const texture = new THREE.CanvasTexture(canvas)
+    texture.anisotropy = 8
+    texture.colorSpace = THREE.SRGBColorSpace
+    const width = Math.min(maxWidth, (height * canvas.width) / canvas.height)
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, (width * canvas.height) / canvas.width), new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false }))
+    plane.renderOrder = 2
+    return plane
+}
+
 const fmtCount = (value) => (value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value))
 
 export const overviewView = {
     layers: () => ["imports", "topics"],
     layouts: () => [["flow", "Flow (inputs left, outputs right)"], ["pull", "By pull"]],
-    filters: () => ["showUnchanged"],
+    filters: () => ["showUnchanged", "printedLabels"],
 
     sourceList(app, container) {
         const data = this.data
@@ -57,7 +78,6 @@ export const overviewView = {
         // place groups left → right along the flow of topics and imports (who feeds whom)
         const ids = [...groups.map((group) => group.id), ...(layout === "flow" ? [] : neighbors.map((neighbor) => neighbor.id))]
         const flowEdges = [...data.topics, ...data.imports.map((edge) => ({ from: edge.to, to: edge.from })), ...data.neighborEdges.map((edge) => ({ from: edge.to, to: edge.from }))]
-        const layers = layered(ids, flowEdges, { maxPerLayer: 4 })
         const maxChanged = Math.max(...groups.map((group) => group.additions + group.deletions), 1)
         const sizeOf = (group) => 16 + 22 * Math.sqrt((group.additions + group.deletions) / maxChanged)
         const positions = new Map()
@@ -135,38 +155,63 @@ export const overviewView = {
                 positions.set(node.id, new THREE.Vector3(node.x, neighbors.some((neighbor) => neighbor.id === node.id) ? -2 : 0, node.z))
             }
         } else {
-            const columnX = new Map()
-            const byLayer = new Map()
+            // each outermost folder box is one block in the flow, its parts in a small grid inside, so a box never takes in other parts
+            const containers = data.containers ?? []
+            const outer = containers.filter((container) => !containers.some((other) => other !== container && other.members.length > container.members.length && container.members.every((id) => other.members.includes(id))))
+            const blockOf = new Map()
+            for (const container of outer) {
+                for (const id of container.members) {
+                    if (ids.includes(id) && !blockOf.has(id)) {
+                        blockOf.set(id, container.id)
+                    }
+                }
+            }
+            const blockMembers = new Map()
             for (const id of ids) {
-                const place = layers.get(id)
+                const block = blockOf.get(id) ?? id
+                if (!blockMembers.has(block)) {
+                    blockMembers.set(block, [])
+                }
+                blockMembers.get(block).push(id)
+            }
+            // a block's parts in a grid: cell = its biggest part plus the gap between parts
+            const blockSize = new Map()
+            const offsets = new Map()
+            for (const [block, members] of blockMembers) {
+                const columns = Math.ceil(Math.sqrt(members.length))
+                const rows = Math.ceil(members.length / columns)
+                const cell = Math.max(...members.map((id) => sizes.get(id))) + (members.length > 1 ? 22 : 0)
+                members.forEach((id, index) => offsets.set(id, { x: ((index % columns) - (columns - 1) / 2) * cell, z: (Math.floor(index / columns) - (rows - 1) / 2) * cell }))
+                blockSize.set(block, { x: columns * cell, z: rows * cell })
+            }
+            const blockEdges = flowEdges.map((edge) => ({ from: blockOf.get(edge.from) ?? edge.from, to: blockOf.get(edge.to) ?? edge.to })).filter((edge) => edge.from !== edge.to)
+            const blockLayers = layered([...blockMembers.keys()], blockEdges, { maxPerLayer: 4 })
+            const byLayer = new Map()
+            for (const block of blockMembers.keys()) {
+                const place = blockLayers.get(block)
                 if (!byLayer.has(place.layer)) {
                     byLayer.set(place.layer, [])
                 }
-                byLayer.get(place.layer).push(id)
+                byLayer.get(place.layer).push(block)
             }
             // long layers wrap into neighboring columns so the picture stays wide, not tall
-            const wrapped = new Map()
-            let column = 0
+            const columnsOfBlocks = []
             for (const layer of [...byLayer.keys()].sort((a, b) => a - b)) {
                 const members = byLayer.get(layer)
                 for (let start = 0; start < members.length; start += 4) {
-                    wrapped.set(column, members.slice(start, start + 4))
-                    column += 1
+                    columnsOfBlocks.push(members.slice(start, start + 4))
                 }
             }
-            byLayer.clear()
-            for (const [key, members] of wrapped) {
-                byLayer.set(key, members)
-            }
             let x = 0
-            for (const layer of [...byLayer.keys()].sort((a, b) => a - b)) {
-                const members = byLayer.get(layer)
-                const widest = Math.max(...members.map((id) => sizes.get(id)))
-                columnX.set(layer, x + widest / 2)
-                let z = -members.reduce((sum, id) => sum + sizes.get(id) + 22, 0) / 2
-                for (const id of members) {
-                    positions.set(id, new THREE.Vector3(x + widest / 2, 0, z + sizes.get(id) / 2))
-                    z += sizes.get(id) + 22
+            for (const blocks of columnsOfBlocks) {
+                const widest = Math.max(...blocks.map((block) => blockSize.get(block).x))
+                let z = -blocks.reduce((sum, block) => sum + blockSize.get(block).z + 22, 0) / 2
+                for (const block of blocks) {
+                    const center = { x: x + widest / 2, z: z + blockSize.get(block).z / 2 }
+                    for (const id of blockMembers.get(block)) {
+                        positions.set(id, new THREE.Vector3(center.x + offsets.get(id).x, 0, center.z + offsets.get(id).z))
+                    }
+                    z += blockSize.get(block).z + 22
                 }
                 x += widest + 60
             }
@@ -227,7 +272,20 @@ export const overviewView = {
             const shell = new THREE.BoxGeometry(areaSize.x, height, areaSize.z).translate(areaCenter.x, floorY + height / 2, areaCenter.z)
             world.add(new THREE.Mesh(shell, new THREE.MeshBasicMaterial({ color: dark ? "#83bbf4" : "#236eb4", transparent: true, opacity: 0.04, depthWrite: false, side: THREE.DoubleSide })))
             world.add(new THREE.LineSegments(new THREE.EdgesGeometry(shell), new THREE.LineBasicMaterial({ color: dark ? "#83bbf4" : "#236eb4", transparent: true, opacity: 0.55 })))
-            world.label(`<span class="container-label">${escapeHtml(container.name)}/</span>`, new THREE.Vector3(area.min.x + 3, topY, area.min.z + 3), "tree-file", true)
+            if (appState.filters.printedLabels) {
+                // printed along the front edge of the folder's floor, and on its ceiling
+                const floorText = printedText(`${container.name}/`, { height: 7, maxWidth: areaSize.x * 0.5, color: dark ? "#83bbf4" : "#236eb4", weight: 800 })
+                floorText.rotation.x = -Math.PI / 2
+                floorText.position.set(area.min.x + floorText.geometry.parameters.width / 2 + 2, floorY + 0.35, area.max.z - 4.5)
+                world.add(floorText)
+                const ceilingText = floorText.clone()
+                ceilingText.material = floorText.material.clone()
+                ceilingText.material.opacity = 0.5
+                ceilingText.position.y = topY
+                world.add(ceilingText)
+            } else {
+                world.label(`<span class="container-label">${escapeHtml(container.name)}/</span>`, new THREE.Vector3(area.min.x + 3, topY, area.min.z + 3), "tree-file", true)
+            }
         }
         const box = new THREE.Box3()
         this.groupObjects = new Map()
@@ -300,9 +358,17 @@ export const overviewView = {
             const title = isOther ? `other changes (${group.folders.length} folders)` : group.name
             const subtitle = `${group.kind} · ${plural(group.files.length, "file")} · <span style="color:var(--added)">+${fmtCount(group.additions)}</span> <span style="color:var(--deleted)">−${fmtCount(group.deletions)}</span>`
             // just the name until something is selected; the details show in the peek / panel on tap
-            const pill = world.label(`<div class="group-pill"><div class="group-title">${title}</div><div class="group-sub" hidden>${subtitle}</div></div>`, center, "group-label", true, [slab, glass, ...this.groupObjects.get(group.id).objects])
-            this.groupPills ??= new Map()
-            this.groupPills.set(group.id, pill)
+            if (appState.filters.printedLabels) {
+                // printed on the lid of the glass room, as wide as the lid
+                const sign = printedText(title, { height: size * 0.3, maxWidth: size * 0.8, color: dark ? "#e6edf3" : "#1f2933" })
+                sign.rotation.x = -Math.PI / 2
+                sign.position.set(center.x, center.y + slabHeight + roomHeight + 0.05, center.z)
+                world.add(sign)
+            } else {
+                const pill = world.label(`<div class="group-pill"><div class="group-title">${title}</div><div class="group-sub" hidden>${subtitle}</div></div>`, center, "group-label", true, [slab, glass, ...this.groupObjects.get(group.id).objects])
+                this.groupPills ??= new Map()
+                this.groupPills.set(group.id, pill)
+            }
             box.expandByPoint(center.clone().add(new THREE.Vector3(-size / 2, 0, -size / 2))).expandByPoint(center.clone().add(new THREE.Vector3(size / 2, 20, size / 2)))
         }
         // unchanged code the change leans on most: small grey blocks
@@ -311,7 +377,15 @@ export const overviewView = {
             const block = new THREE.Mesh(new THREE.BoxGeometry(8, 3, 8).translate(0, 1.5, 0), new THREE.MeshStandardMaterial({ color: dark ? "#2b3440" : "#d5dbe1", transparent: true, opacity: 0.85 }))
             block.position.copy(center)
             world.add(world.pickable(block, { type: "neighbor", id: neighbor.id, neighbor }))
-            world.label(`<div class="group-sub">${neighbor.name} (unchanged)</div>`, center, "group-label", true, block)
+            if (appState.filters.printedLabels) {
+                // printed on the block's top
+                const top = printedText(neighbor.name.split("/").pop(), { height: 2.2, maxWidth: 7.4, color: dark ? "#8b98a5" : "#52606d", weight: 600 })
+                top.rotation.x = -Math.PI / 2
+                top.position.set(center.x, center.y + 3.02, center.z)
+                world.add(top)
+            } else {
+                world.label(`<div class="group-sub">${neighbor.name} (unchanged)</div>`, center, "group-label", true, block)
+            }
             box.expandByPoint(center)
         }
 
