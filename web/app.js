@@ -7,8 +7,10 @@ import { callTreeView } from "./views/calltree.js"
 import { blueprintView } from "./views/blueprint.js"
 import { inspectFile, inspectFolder, inspectSymbol, inspectExternal, inspectEnv, inspectKeyFile, inspectAsset } from "./inspector.js"
 import { renderSimulate } from "./simulate.js"
+import { sliceView } from "./views/slice.js"
+import { userState, loadUserState, actionBar, addBookmark, onUserStateChange, slice, groupColor } from "./userstate.js"
 
-const VIEWS = { universe: universeView, changes: universeView, file: fileView, function: callTreeView, blueprint: blueprintView }
+const VIEWS = { universe: universeView, changes: universeView, file: fileView, function: callTreeView, blueprint: blueprintView, slice: sliceView }
 
 /** Connection "spectrums": every view picks the ones that mean something to it. */
 export const LAYERS = {
@@ -32,6 +34,8 @@ export const FILTERS = {
     tangles: { label: "Heat: tangled folders" },
     complexity: { label: "Heat: complexity" },
     callers: { label: "Show callers (upward)" },
+    heightByDepth: { label: "Height = import depth (DAG)", title: "Raise each file by how many layers of imports sit under it: foundations on the ground, entry points on top" },
+    neighbors: { label: "Show neighbors (tap to pin)" },
 }
 
 export const app = {
@@ -39,7 +43,7 @@ export const app = {
     world: null,
     route: { view: "universe" },
     layers: { imports: true, calls: true, env: true, consts: true, structure: true, externals: true, topics: true, rpc: true, assets: true },
-    filters: { hideTests: true, bigOnly: false, hideStdlib: true, changedOnly: false, hardcoded: false, tangles: false, complexity: false, callers: false },
+    filters: { hideTests: true, bigOnly: false, hideStdlib: true, changedOnly: false, hardcoded: false, tangles: false, complexity: false, callers: false, heightByDepth: false, neighbors: true },
     layout: {},
     selection: null,
     fileCache: new Map(),
@@ -93,6 +97,9 @@ function parseRoute() {
     if (view === "blueprint") {
         return { view, name: parts[1] }
     }
+    if (view === "slice") {
+        return { view }
+    }
     return { view }
 }
 
@@ -139,9 +146,45 @@ export async function render() {
     }
     if (token === renderToken) {
         $("#loading").hidden = true
+        if (app.pendingCamera) {
+            const { position, target } = app.pendingCamera
+            app.world.flight = null
+            app.world.camera.position.set(...position)
+            app.world.controls.target.set(...target)
+            app.pendingCamera = null
+        }
     }
     app.keepCamera = false
     renderBreadcrumbs()
+}
+
+export async function bookmarkHere(label) {
+    const camera = app.world.camera.position
+    const target = app.world.controls.target
+    await addBookmark({ name: label ?? location.hash, hash: location.hash || "#/universe", camera: { position: [camera.x, camera.y, camera.z], target: [target.x, target.y, target.z] }, selection: app.selection ? { type: app.selection.type, id: app.selection.id } : null })
+}
+
+export function openBookmark(bookmark) {
+    app.pendingCamera = bookmark.camera
+    if (location.hash === bookmark.hash) {
+        render()
+    } else {
+        location.hash = bookmark.hash
+    }
+}
+
+/** Bookmarks and groups, above the source list. */
+function renderSaved() {
+    const container = $("#saved")
+    const bookmarks = userState.bookmarks
+    const groups = userState.groups
+    container.hidden = !bookmarks.length && !groups.length
+    fill(container,
+        bookmarks.length ? h("div", { class: "section-label" }, `BOOKMARKS (${bookmarks.length})`) : null,
+        h("div", { class: "list" }, bookmarks.slice(-8).reverse().map((bookmark) => h("button", { onclick: () => openBookmark(bookmark), title: bookmark.hash }, h("span", {}, `★ ${bookmark.name.split("/").pop()}`), h("small", {}, bookmark.hash.split("/")[1] ?? "")))),
+        groups.length ? h("div", { class: "section-label", style: { marginTop: "8px" } }, `GROUPS (${groups.length})`) : null,
+        h("div", { class: "list" }, groups.map((group) => h("button", { onclick: async () => { const { pin } = await import("./userstate.js"); await pin(group.members); navigate({ view: "slice" }) }, title: "Pin the whole group and open the slice" }, h("span", { style: { color: groupColor(group) } }, `▣ ${group.name}`), h("small", {}, `${group.members.length}`)))),
+    )
 }
 
 /** Re-draw the current view after a toggle, keeping the camera. */
@@ -163,6 +206,7 @@ function renderViewTabs() {
     if (app.model.isDimos) {
         tabs.push(["blueprint", "Blueprints"])
     }
+    tabs.push(["slice", `📌 Slice (${slice().length})`])
     fill($("#views"), ...tabs.map(([view, label]) => h("button", {
         class: app.route.view === view ? "active" : "",
         onclick: () => navigate(view === "blueprint" ? { view, name: app.route.view === "blueprint" ? app.route.name : undefined } : view === "file" || view === "function" ? app.route : { view }),
@@ -177,6 +221,9 @@ function renderBreadcrumbs() {
     }
     if (route.symbol) {
         crumbs.push(h("span", {}, "›"), h("button", {}, `${route.symbol}()`))
+    }
+    if (route.view === "slice") {
+        crumbs.push(h("span", {}, "›"), h("button", {}, `slice ${userState.activeSlice}`))
     }
     if (route.view === "blueprint" && route.name) {
         crumbs.push(h("span", {}, "›"), h("button", {}, `blueprint ${route.name}`))
@@ -202,6 +249,7 @@ function renderControls(view) {
         return h("label", { title: filter.title ?? "" }, input, filter.label)
     }))
     renderSourceList(view)
+    renderSaved()
 }
 
 function renderSourceList(view) {
@@ -255,12 +303,26 @@ export async function select(info, { fly = false, quiet = false } = {}) {
         return
     }
     const inspectors = { file: inspectFile, folder: inspectFolder, symbol: inspectSymbol, external: inspectExternal, env: inspectEnv, keyfile: inspectKeyFile, asset: inspectAsset }
-    if (view.inspect?.(app, info, panel)) {
-        return
+    if (!view.inspect?.(app, info, panel)) {
+        const inspector = inspectors[info.type]
+        if (inspector) {
+            await inspector(app, info, panel)
+        }
     }
-    const inspector = inspectors[info.type]
-    if (inspector) {
-        await inspector(app, info, panel)
+    // pin / bookmark / group / comment for anything that has a stable id
+    const pinId = info.type === "file" || info.type === "symbol" || info.type === "external" ? info.id : info.type === "module" ? info.module?.file : null
+    if (pinId && app.selection === info) {
+        panel.prepend(actionBar({
+            id: pinId,
+            onBookmark: () => bookmarkHere(pinId),
+            onComment: () => showTab("discuss"),
+        }))
+        // wander: pin a whole kind of neighbor at once (imports, callers, ...)
+        const { expandButtons } = await import("./views/slice.js")
+        const expand = await expandButtons(app, pinId)
+        if (app.selection === info) {
+            panel.querySelector(".action-bar")?.append(h("small", { style: { marginTop: "6px" } }, "Pin neighbors:"), expand)
+        }
     }
 }
 
@@ -491,6 +553,14 @@ async function main() {
     }
     app.world = new World($("#stage"))
     app.model = await api("/api/model")
+    await loadUserState()
+    onUserStateChange(() => {
+        renderViewTabs()
+        renderSaved()
+        if (app.route.view === "slice") {
+            refresh()
+        }
+    })
     app.model.repoName = app.model.target.repo?.split("/").pop()
     app.model.isDimos = app.model.files.some((file) => file.path.startsWith("dimos/core/"))
     for (const file of app.model.files) {

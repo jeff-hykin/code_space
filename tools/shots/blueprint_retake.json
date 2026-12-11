@@ -1,0 +1,17 @@
+[
+ {
+  "name": "16_blueprint_go2",
+  "hash": "#/blueprint/unitree-go2",
+  "wait": 6000
+ },
+ {
+  "name": "17_blueprint_go2_topic_hover",
+  "hash": "#/blueprint/unitree-go2",
+  "steps": [
+   {
+    "eval": "(async()=>{const {select}=await import('/app.js');const v=codeSpace.views.blueprint;const t=v.topics.get('odom')||[...v.topics.values()][0];select({type:'port',id:'x',module:{},stream:t.publishers[0]?.stream||t.subscribers[0].stream,topic:t})})()"
+   }
+  ],
+  "wait": 4000
+ }
+]

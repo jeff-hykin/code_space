@@ -32,6 +32,25 @@ PRs and branches are read from git objects (`git cat-file`), so your checkout is
   at its own height, and pulses show which way data moves. RPC references are purple arches. Inputs nobody publishes are
   marked red. The data is the same as the dimos-desktop blueprint graph's (the gateway's introspection).
 
+## Slices, groups, bookmarks, comments
+
+- **📌 Pin** anything (file, function, package) from its details panel. The **Slice** tab shows only what you pinned,
+  with the edges between pinned items. The most connected neighbors one hop away float faintly around it: tap one to
+  pin it, which lets you wander through the code by following edges. "+ imports / + callers / ..." buttons pin a whole
+  hop at once. Slices are named, so you can keep several. Slice layouts: **Untangle** (no spatial meaning; placed so
+  edges cross less), **Layered** (DAG) and **By group**.
+- **▣ Group** puts items in a named group. Groups show as colored rings and labels in the city, as clusters in the
+  Groups layout and the slice.
+- **★ Bookmark** saves the place and the camera. **💬** comments on the item.
+- All of it is saved to `.code_space/state.json` (comments to `.code_space/comments.json`) in the repo, where agents can read it.
+
+## Perspectives
+
+- **Groups (folders as edges)**: grouping comes first. Clusters are your groups, or import communities (label
+  propagation seeded by folder), and the folder tree is drawn as thin edges rising to folder nodes.
+- **Height = import depth**: files float by how many layers of imports sit under them, with foundations on the ground.
+- **Import tree**, **Galaxy**, and the slice's **Untangle**.
+
 ## Connections ("spectrums") you can switch on and off
 
 Imports, function calls, env vars and key files, constants, structure (class → method → loop), packages, topic flow,
@@ -43,6 +62,17 @@ tangled folders and complexity.
 
 Hovering shows one name and one line. Clicking opens the inspector, with short lists and "show more" buttons; source
 appears only when you ask for it. Double-click goes inside, Escape comes back.
+
+## Live updates
+
+The first run does one heavy scan. Results are cached per file by content (`~/.cache/code_space`), so later runs and
+other PRs only re-read what differs. A folder or file target is watched: saving a file re-extracts just that file and
+open pages redraw in place (`--no-watch` turns this off).
+
+## Phones
+
+Below 820 px wide, the 3D view fills the screen. ☰ opens the controls and files, and details open as a bottom sheet
+with a **Go inside** button (in place of double-click).
 
 ## Simulate
 

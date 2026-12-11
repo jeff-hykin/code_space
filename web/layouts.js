@@ -208,3 +208,47 @@ export function dome(count, radius, height) {
     }
     return points
 }
+
+/** Communities by label propagation on an undirected graph (deterministic: sorted order, ties to the smaller label). */
+export function communities(nodes, edges, rounds = 12, { initial = null, inertia = 0 } = {}) {
+    const neighbors = new Map(nodes.map((node) => [node, []]))
+    for (const edge of edges) {
+        if (neighbors.has(edge.from) && neighbors.has(edge.to) && edge.from !== edge.to) {
+            neighbors.get(edge.from).push(edge.to)
+            neighbors.get(edge.to).push(edge.from)
+        }
+    }
+    const label = new Map(nodes.map((node) => [node, initial ? initial(node) : node]))
+    const order = [...nodes].sort()
+    for (let round = 0; round < rounds; round++) {
+        let changed = false
+        for (const node of order) {
+            const counts = new Map()
+            for (const neighbor of neighbors.get(node)) {
+                const value = label.get(neighbor)
+                counts.set(value, (counts.get(value) ?? 0) + 1)
+            }
+            if (!counts.size) {
+                continue
+            }
+            // inertia keeps a node in its current group unless its imports clearly pull it elsewhere
+            counts.set(label.get(node), (counts.get(label.get(node)) ?? 0) + inertia)
+            let best = label.get(node)
+            let bestCount = counts.get(best) ?? 0
+            for (const [value, count] of counts) {
+                if (count > bestCount || (count === bestCount && value < best)) {
+                    best = value
+                    bestCount = count
+                }
+            }
+            if (best !== label.get(node)) {
+                label.set(node, best)
+                changed = true
+            }
+        }
+        if (!changed) {
+            break
+        }
+    }
+    return label
+}

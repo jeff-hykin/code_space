@@ -1,17 +1,18 @@
 // Universe: every file as a building in its folder's district, imports as arcs, packages as planets overhead,
 // env vars and key files as satellites, robots and images standing over their folders.
 import { THREE, LineBatch, arc, instancedBoxes, css } from "../scene.js"
-import { treemap, folderTree, layered, dome } from "../layouts.js"
+import { treemap, folderTree, layered, dome, communities } from "../layouts.js"
 import { folderColor, heat, plural, baseName, fmtBytes, hsl } from "../util.js"
 import { app as appState, select, navigate, showTooltip, startTour, LAYERS } from "../app.js"
 import { placeAssets } from "../assets.js"
+import { userState, slice, groupsOf, groupColor } from "../userstate.js"
 
 const LANGUAGE_COLORS = { python: "#5b8fd6", rust: "#d9864a" }
 
 export const universeView = {
     layers: (app) => ["imports", "externals", "env", "assets"],
-    layouts: () => [["city", "City (folders)"], ["tree", "Import tree"], ["galaxy", "Galaxy"]],
-    filters: (app, route) => [route.view === "changes" ? "changedOnly" : null, "hideTests", "bigOnly", "hideStdlib", "hardcoded", "tangles", "complexity"].filter(Boolean),
+    layouts: () => [["city", "City (folders)"], ["groups", "Groups (folders as edges)"], ["tree", "Import tree"], ["galaxy", "Galaxy"]],
+    filters: (app, route) => [route.view === "changes" ? "changedOnly" : null, "hideTests", "bigOnly", "hideStdlib", "heightByDepth", "hardcoded", "tangles", "complexity"].filter(Boolean),
 
     async render(app, route, { keepCamera }) {
         const world = app.world
@@ -106,6 +107,42 @@ export const universeView = {
                 const z = place.layer * gap * 3.2 + place.row * gap
                 buildings.push({ ...buildingOf(file, gap, gap), x, z, y: 0, file, id: file.path, type: "file" })
             }
+        } else if (layout === "groups") {
+            // grouping first: your groups, else import communities, become the places; the folder tree becomes edges
+            const paths = files.map((file) => file.path)
+            // start from folders (two levels deep) and let imports move files between them
+            const community = communities(paths, model.edges.filter((edge) => onStage.has(edge.from) && onStage.has(edge.to)), 8, { initial: (path) => path.split("/").slice(0, 3).join("/"), inertia: 2 })
+            const keyOf = (file) => groupsOf(file.path)[0]?.name ?? `community:${community.get(file.path)}`
+            const clusters = new Map()
+            for (const file of files) {
+                const key = keyOf(file)
+                if (!clusters.has(key)) {
+                    clusters.set(key, [])
+                }
+                clusters.get(key).push(file)
+            }
+            const sorted = [...clusters.entries()].sort((a, b) => b[1].length - a[1].length)
+            let angle = 0
+            let radius = 0
+            app.clusterLabels = []
+            sorted.forEach(([key, members], index) => {
+                const discRadius = Math.sqrt(members.length) * 5.5 * scaleUp
+                radius += index === 0 ? 0 : discRadius * 0.9 + 16
+                angle += index === 0 ? 0 : (discRadius * 2.2 + 14) / Math.max(radius, 1)
+                const cx = Math.cos(angle) * radius
+                const cz = Math.sin(angle) * radius
+                // name a community after the folder most of its files live in
+                const folderCounts = new Map()
+                members.forEach((file) => folderCounts.set(file.folder, (folderCounts.get(file.folder) ?? 0) + 1))
+                const topFolder = [...folderCounts.entries()].sort((a, b) => b[1] - a[1])[0][0]
+                const name = key.startsWith("community:") ? `${topFolder.split("/").slice(-2).join("/")}${folderCounts.size > 1 ? ` +${folderCounts.size - 1}` : ""}` : `▣ ${key}`
+                members.forEach((file, memberIndex) => {
+                    const r = Math.sqrt(memberIndex + 0.5) * 5 * scaleUp
+                    const theta = memberIndex * 2.39996
+                    buildings.push({ ...buildingOf(file, 6, 6), x: cx + Math.cos(theta) * r, z: cz + Math.sin(theta) * r, y: 0, file, id: file.path, type: "file" })
+                })
+                districts.push({ x: cx - discRadius, z: cz - discRadius, w: discRadius * 2, d: discRadius * 2, level: 1, node: { path: key, name }, round: true })
+            })
         } else {
             // galaxy: folders as clusters on a spiral, files in phyllotaxis discs
             const groups = new Map()
@@ -133,6 +170,21 @@ export const universeView = {
                 districts.push({ x: cx - discRadius, z: cz - discRadius, w: discRadius * 2, d: discRadius * 2, level: 1, node: { path: key, name: key }, round: true })
             })
         }
+        // height = import depth: foundations (import nothing) stay on the ground, each layer that builds on them floats higher
+        const stilts = new LineBatch()
+        if (app.filters.heightByDepth && layout !== "tree") {
+            const paths = files.map((file) => file.path)
+            const reversed = model.edges.filter((edge) => onStage.has(edge.from) && onStage.has(edge.to) && !edge.typeOnly).map((edge) => ({ ...edge, from: edge.to, to: edge.from }))
+            const depth = layered(paths, reversed)
+            const step = 4 * scaleUp
+            for (const building of buildings) {
+                const lift = (depth.get(building.id)?.layer ?? 0) * step
+                if (lift > 0) {
+                    stilts.add([new THREE.Vector3(building.x, building.y, building.z), new THREE.Vector3(building.x, building.y + lift, building.z)], dark ? "#3a4654" : "#b8c2cc", 0.35)
+                    building.y += lift
+                }
+            }
+        }
         for (const building of buildings) {
             positions.set(building.id, new THREE.Vector3(building.x, building.y + building.h, building.z))
         }
@@ -157,6 +209,72 @@ export const universeView = {
         const buildingMesh = instancedBoxes(buildings, { colorOf: (item) => colorOf(item.file) })
         world.add(world.pickable(buildingMesh, { items: buildings }))
         const byId = new Map(buildings.map((building) => [building.id, building]))
+        if (stilts.curves.length) {
+            world.batch(stilts, false)
+        }
+        // your marks: a pin over pinned files, a colored ring under grouped ones, a label per group
+        const pinnedSet = new Set(slice())
+        const pinCone = new THREE.ConeGeometry(0.9, 2.4, 10).rotateX(Math.PI)
+        for (const building of buildings) {
+            if (pinnedSet.has(building.id)) {
+                const marker = new THREE.Mesh(pinCone, new THREE.MeshBasicMaterial({ color: "#ff6b6b" }))
+                marker.position.set(building.x, building.y + building.h + 3, building.z)
+                world.add(marker)
+            }
+            for (const group of groupsOf(building.id)) {
+                const ring = new THREE.Mesh(new THREE.TorusGeometry(Math.max(building.w, 1.5), 0.15, 6, 24).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: groupColor(group) }))
+                ring.position.set(building.x, building.y + 0.3, building.z)
+                world.add(ring)
+            }
+        }
+        for (const group of userState.groups) {
+            const members = group.members.map((id) => byId.get(id)).filter(Boolean)
+            if (members.length) {
+                const center = members.reduce((sum, member) => sum.add(new THREE.Vector3(member.x, member.y + member.h, member.z)), new THREE.Vector3()).multiplyScalar(1 / members.length)
+                world.label(`▣ ${group.name}`, center.add(new THREE.Vector3(0, 10, 0)), "folder big")
+            }
+        }
+        // grouping-first layout: the folder tree is drawn as edges (file → its folder → parent folder)
+        if (layout === "groups") {
+            const folderPoints = new Map()
+            for (const building of buildings) {
+                const folder = building.file.folder
+                if (!folderPoints.has(folder)) {
+                    folderPoints.set(folder, { sum: new THREE.Vector3(), count: 0, children: [] })
+                }
+                const entry = folderPoints.get(folder)
+                const top = new THREE.Vector3(building.x, building.y + building.h, building.z)
+                entry.sum.add(top)
+                entry.count += 1
+                entry.children.push(top)
+            }
+            const tree = new LineBatch()
+            const folderPosition = new Map()
+            const depthOf = (folder) => folder.split("/").length
+            for (const [folder, entry] of folderPoints) {
+                const center = entry.sum.clone().multiplyScalar(1 / entry.count)
+                center.y = 24 + 60 / depthOf(folder)
+                folderPosition.set(folder, center)
+                for (const child of entry.children) {
+                    tree.add([child, center], dark ? "#5f6b78" : "#9aa5b1", 0.18)
+                }
+            }
+            // parent links and nodes for folders
+            for (const [folder, center] of folderPosition) {
+                const parent = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : null
+                let target = parent
+                while (target && !folderPosition.has(target)) {
+                    target = target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : null
+                }
+                if (target) {
+                    tree.add([center, folderPosition.get(target)], dark ? "#7a8796" : "#7d8a96", 0.35)
+                }
+                const node = new THREE.Mesh(new THREE.OctahedronGeometry(0.9), new THREE.MeshBasicMaterial({ color: dark ? "#93a1b0" : "#64717e" }))
+                node.position.copy(center)
+                world.add(world.pickable(node, { type: "folder", id: folder, info: model.folders.find((candidate) => candidate.id === folder), x: center.x, z: center.z, w: 40, d: 40 }))
+            }
+            world.batch(tree, false)
+        }
 
         // outlines and markers for important buildings
         const cycleRing = new THREE.TorusGeometry(1, 0.06, 6, 32).rotateX(Math.PI / 2)
@@ -375,7 +493,7 @@ export const universeView = {
             document.querySelector("#scene-description").textContent = `${plural(changedFiles.length, "changed file")} (colored) and the files they import or are imported by (grey). Arcs are imports; red arcs close an import cycle.`
         } else {
             document.querySelector("#scene-title").textContent = `${app.model.repoName}: ${plural(files.length, "file")}`
-            document.querySelector("#scene-description").textContent = layout === "city" ? "Each block is a folder, each building a file (height = lines). Arcs are imports, planets are packages." : layout === "tree" ? "Files ordered by import depth: entry points in front, foundations at the back. Red arcs point backwards (cycles)." : "Folders as clusters. Arcs are imports."
+            document.querySelector("#scene-description").textContent = layout === "city" ? "Each block is a folder, each building a file (height = lines). Arcs are imports, planets are packages." : layout === "tree" ? "Files ordered by import depth: entry points in front, foundations at the back. Red arcs point backwards (cycles)." : layout === "groups" ? "Each cluster is a group: yours, or files that import each other (an import community). Thin grey lines are the folder tree." : "Folders as clusters. Arcs are imports."
         }
         legend([
             ...(changes ? [["--added", "added"], ["--modified", "modified"], ["--deleted", "deleted"]] : []),

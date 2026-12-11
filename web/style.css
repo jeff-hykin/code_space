@@ -172,3 +172,7 @@ dialog::backdrop { background: #0007 }
     .inspector-tabs { padding-top: 4px; overflow-x: auto; scrollbar-width: none }
     #tooltip { display: none !important }
 }
+
+.action-bar { margin: -4px 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line) }
+.action-bar button { font-size: 12px; padding: 3px 9px }
+#saved .list button { font-size: 12px; padding: 2px 4px }

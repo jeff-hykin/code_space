@@ -1,0 +1,13 @@
+[
+ {"name": "21_slice_untangle", "hash": "#/universe", "steps": [
+   {"eval": "(async()=>{const u=await import('/userstate.js');u.userState.slices={'module system':[]};u.userState.activeSlice='module system';u.userState.groups=[];u.userState.bookmarks=[];await u.pin(['dimos/core/module.py','dimos/core/stream.py','dimos/core/coordination/module_coordinator.py','dimos/core/coordination/blueprints.py','dimos/core/transport.py']);await u.addToGroup('runtime core',['dimos/core/module.py','dimos/core/stream.py','dimos/core/transport.py']);await u.addToGroup('wiring',['dimos/core/coordination/module_coordinator.py','dimos/core/coordination/blueprints.py'])})()"},
+   {"wait": 1500}, {"eval": "location.hash='#/slice'"}, {"wait": 3000}, {"waitFor": "document.querySelector('#loading').hidden"}], "wait": 5000},
+ {"name": "22_slice_wander_pin_neighbor", "hash": "#/slice", "steps": [
+   {"eval": "(async()=>{const u=await import('/userstate.js');await u.pin(['dimos/core/global_config.py','dimos/core/resource.py'])})()"}, {"wait": 3000}, {"waitFor": "document.querySelector('#loading').hidden"},
+   {"eval": "(async()=>{const {select}=await import('/app.js');const {infoFor}=await import('/views/slice.js');await select(infoFor(codeSpace,'dimos/core/module.py'))})()"}], "wait": 4000},
+ {"name": "23_slice_layered", "hash": "#/slice", "steps": [{"eval": "[...document.querySelectorAll('#layouts button')][1].click()"}, {"wait": 2000}, {"waitFor": "document.querySelector('#loading').hidden"}], "wait": 4000},
+ {"name": "24_slice_by_group", "hash": "#/slice", "steps": [{"eval": "[...document.querySelectorAll('#layouts button')][2].click()"}, {"wait": 2000}, {"waitFor": "document.querySelector('#loading').hidden"}], "wait": 4000},
+ {"name": "25_universe_groups_folders_as_edges", "hash": "#/universe", "steps": [{"eval": "[...document.querySelectorAll('#layouts button')][1].click()"}, {"wait": 2000}, {"waitFor": "document.querySelector('#loading').hidden"}], "wait": 6000},
+ {"name": "26_universe_height_import_depth", "hash": "#/universe", "steps": [{"eval": "[...document.querySelectorAll('#layouts button')][0].click()"}, {"wait": 1500}, {"waitFor": "document.querySelector('#loading').hidden"}, {"eval": "[...document.querySelectorAll('#filters label')].find(l=>l.textContent.includes('import depth')).querySelector('input').click()"}, {"wait": 2000}, {"waitFor": "document.querySelector('#loading').hidden"}], "wait": 6000},
+ {"name": "27_bookmark_saved", "hash": "#/file/dimos%2Fcore%2Fmodule.py", "steps": [{"eval": "(async()=>{const a=await import('/app.js');await a.bookmarkHere('module.py rooms')})()"}, {"wait": 1500}, {"eval": "location.hash='#/universe'"}, {"wait": 3000}, {"waitFor": "document.querySelector('#loading').hidden"}], "wait": 3000}
+]
