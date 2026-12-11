@@ -8,9 +8,10 @@ import { blueprintView } from "./views/blueprint.js"
 import { inspectFile, inspectFolder, inspectSymbol, inspectExternal, inspectEnv, inspectKeyFile, inspectAsset } from "./inspector.js"
 import { renderSimulate } from "./simulate.js"
 import { sliceView } from "./views/slice.js"
+import { overviewView } from "./views/overview.js"
 import { userState, loadUserState, actionBar, addBookmark, onUserStateChange, slice, groupColor } from "./userstate.js"
 
-const VIEWS = { universe: universeView, changes: universeView, file: fileView, function: callTreeView, blueprint: blueprintView, slice: sliceView }
+const VIEWS = { universe: universeView, changes: universeView, file: fileView, function: callTreeView, blueprint: blueprintView, slice: sliceView, overview: overviewView }
 
 /** Connection "spectrums": every view picks the ones that mean something to it. */
 export const LAYERS = {
@@ -97,7 +98,7 @@ function parseRoute() {
     if (view === "blueprint") {
         return { view, name: parts[1] }
     }
-    if (view === "slice") {
+    if (view === "slice" || view === "overview") {
         return { view }
     }
     return { view }
@@ -106,7 +107,7 @@ function parseRoute() {
 function defaultRoute() {
     const target = app.model.target
     if (target.kind === "pr" || target.kind === "branch") {
-        return { view: "changes" }
+        return { view: "overview" }
     }
     if (target.kind === "function" && target.focus?.file) {
         const symbol = app.model.symbols.find(([path, qualname]) => path === target.focus.file && (qualname === target.focus.function || qualname.endsWith(`.${target.focus.function}`)))
@@ -205,7 +206,7 @@ function renderViewTabs() {
     const target = app.model.target
     const tabs = []
     if (target.base) {
-        tabs.push(["changes", "Changes"])
+        tabs.push(["overview", "Overview"], ["changes", "Changes"])
     }
     tabs.push(["universe", "Universe"])
     if (app.route.view === "file" || app.route.view === "function") {

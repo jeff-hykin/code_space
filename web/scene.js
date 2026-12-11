@@ -307,7 +307,10 @@ export class World {
         const center = box.getCenter(new THREE.Vector3())
         const size = box.getSize(new THREE.Vector3())
         const radius = Math.max(size.x, size.z, size.y * 1.4, 10) * 0.5 * padding
-        const distance = radius / Math.tan((this.camera.fov * Math.PI) / 360) * (this.camera.aspect < 1.2 ? 1.25 : 1)
+        // fit both ways: on a portrait phone the horizontal field of view is the tight one
+        const vertical = Math.tan((this.camera.fov * Math.PI) / 360)
+        const horizontal = vertical * this.camera.aspect
+        const distance = radius / Math.min(vertical, horizontal)
         const position = center.clone().add(direction.clone().normalize().multiplyScalar(distance))
         if (duration <= 0) {
             this.camera.position.copy(position)
