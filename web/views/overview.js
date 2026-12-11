@@ -232,6 +232,8 @@ export const overviewView = {
         this.fileObjects = new Map()
         this.focusLabels = []
         this.flowTubes = []
+        this.groupPills = new Map()
+        this.moduleLabels = []
         this.positions = positions
         this.sizes = sizes
         for (const group of groups) {
@@ -274,7 +276,10 @@ export const overviewView = {
                 machine.position.set(center.x + Math.cos(angle) * spread, center.y + slabHeight, center.z - size * 0.12 + Math.sin(angle) * spread)
                 world.add(world.pickable(machine, { type: "module", id: `${group.id}::${module.name}`, module, group: group.id }))
                 this.groupObjects.get(group.id).objects.push(machine)
-                world.label(`<span class="module-name">${escapeHtml(module.name)}</span>`, machine.position.clone().add(new THREE.Vector3(0, machineSize * 1.3, 0)), "planet", true)
+                const moduleLabel = world.label(`<span class="module-name">${escapeHtml(module.name)}</span>`, machine.position.clone().add(new THREE.Vector3(0, machineSize * 1.3, 0)), "planet", true)
+                moduleLabel.visible = false
+                this.moduleLabels ??= []
+                this.moduleLabels.push({ label: moduleLabel, group: group.id })
             })
             const order = ["complex", "simple", "utils", "constants", "config", "other", "test"]
             const sortedFiles = [...files].filter((file) => file.category !== "module").sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category))
@@ -292,7 +297,10 @@ export const overviewView = {
             })
             const title = isOther ? `other changes (${group.folders.length} folders)` : group.name
             const subtitle = `${group.kind} · ${plural(group.files.length, "file")} · <span style="color:var(--added)">+${fmtCount(group.additions)}</span> <span style="color:var(--deleted)">−${fmtCount(group.deletions)}</span>`
-            world.label(`<div class="group-pill"><div class="group-title">${title}</div><div class="group-sub">${subtitle}</div></div>`, center.clone().add(new THREE.Vector3(0, 2, size * 0.5 + 1)), "group-label", true)
+            // just the name until something is selected; the details show in the peek / panel on tap
+            const pill = world.label(`<div class="group-pill"><div class="group-title">${title}</div><div class="group-sub" hidden>${subtitle}</div></div>`, center.clone().add(new THREE.Vector3(0, 2, size * 0.5 + 1)), "group-label", true)
+            this.groupPills ??= new Map()
+            this.groupPills.set(group.id, pill)
             box.expandByPoint(center.clone().add(new THREE.Vector3(-size / 2, 0, -size / 2))).expandByPoint(center.clone().add(new THREE.Vector3(size / 2, 20, size / 2)))
         }
         // unchanged code the change leans on most: small grey blocks
@@ -456,7 +464,16 @@ export const overviewView = {
             label.element.remove()
         }
         this.focusLabels = []
-        const groupId = info?.type === "group" ? info.id : info?.type === "file" ? this.fileObjects?.get(info.id)?.group : null
+        const groupId = info?.type === "group" ? info.id : info?.type === "file" || info?.type === "module" ? (this.fileObjects?.get(info.id)?.group ?? info.group) : null
+        for (const [id, pill] of this.groupPills ?? []) {
+            const sub = pill.element.querySelector(".group-sub")
+            if (sub) {
+                sub.hidden = id !== groupId
+            }
+        }
+        for (const entry of this.moduleLabels ?? []) {
+            entry.label.visible = entry.group === groupId
+        }
         for (const [id, entry] of this.groupObjects ?? []) {
             for (const object of entry.objects) {
                 const value = !groupId || id === groupId ? 1 : 0.18
@@ -493,7 +510,7 @@ export const overviewView = {
         const size = this.sizes.get(groupId)
         // file names on the focused part (the biggest changes first)
         const files = [...this.fileObjects.values()].filter((entry) => entry.group === groupId)
-        const ranked = [...files].sort((a, b) => (b.file.additions + b.file.deletions) - (a.file.additions + a.file.deletions)).slice(0, 40)
+        const ranked = [...files].sort((a, b) => (b.file.additions + b.file.deletions) - (a.file.additions + a.file.deletions)).slice(0, 10)
         for (const entry of ranked) {
             const position = entry.building.position.clone().add(new THREE.Vector3(0, (entry.height ?? 1) + 1.4, 0))
             this.focusLabels.push(world.label(baseName(entry.file.path), position, "tree-file"))
@@ -502,7 +519,7 @@ export const overviewView = {
             const building = this.fileObjects.get(info.id).building
             world.frame(new THREE.Box3().setFromCenterAndSize(building.position.clone(), new THREE.Vector3(size * 0.45, 8, size * 0.45)), { direction: new THREE.Vector3(0, 1.4, 0.9) })
         } else {
-            world.frame(new THREE.Box3().setFromCenterAndSize(center.clone().setY(4), new THREE.Vector3(size * 1.15, 10, size * 1.15)), { direction: new THREE.Vector3(0, 1.4, 0.9) })
+            world.frame(new THREE.Box3().setFromCenterAndSize(center.clone().setY(center.y + size * 0.4), new THREE.Vector3(size * 1.9, size, size * 1.9)), { direction: new THREE.Vector3(0.2, 0.9, 1) })
         }
     },
 
