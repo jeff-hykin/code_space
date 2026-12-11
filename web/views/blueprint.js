@@ -1,6 +1,6 @@
 // dimos blueprints in 3D: what runs and how data moves at runtime. Modules are buildings; each output stream is a mast,
 // each input a dish; every topic gets its own altitude lane so the flow untangles in height. RPC references are arches.
-import { THREE, LineBatch, css } from "../scene.js"
+import { THREE, LineBatch, css, flowTube } from "../scene.js"
 import { layered } from "../layouts.js"
 import { h, fill, api, folderColor, topicColor, plural, baseName } from "../util.js"
 import { select, navigate, showTooltip, app as appState } from "../app.js"
@@ -161,6 +161,9 @@ export const blueprintView = {
         let unfed = 0
         if (app.layers.topics) {
             for (const edge of moduleEdges) {
+                if (edge.topic === "tf" || edge.topic === "tf_static") {
+                    continue
+                }
                 const from = ports.get(`${edge.from}|out|${edge.topic}`)
                 const to = ports.get(`${edge.to}|in|${edge.topic}`)
                 if (!from || !to) {
@@ -180,8 +183,7 @@ export const blueprintView = {
                 const index = pipes.add(points, color, 0.9)
                 pipeRefs[index] = { edge, baseAlpha: 0.9 }
                 // a soft tube under the pulse line so the pipe reads as a road
-                const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 80, 0.18, 6, false), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false }))
-                world.add(tube)
+                const tube = flowTube(world, new THREE.CatmullRomCurve3(points), color, { radius: 0.32, speed: 9, dash: 5, opacity: 0.25 })
                 pipeRefs[index].tube = tube
             }
             world.batch(pipes)
@@ -251,7 +253,7 @@ export const blueprintView = {
             const focused = !!(moduleName || topicName)
             const hit = topicName ? ref.edge.topic === topicName : ref.edge.from === moduleName || ref.edge.to === moduleName
             if (ref.tube) {
-                ref.tube.material.opacity = !focused ? 0.35 : hit ? 0.75 : 0.04
+                ref.tube.userData.setStrength(!focused || hit ? 1 : 0.08)
             }
             return !focused ? ref.baseAlpha : hit ? 1 : 0.08
         })
@@ -281,13 +283,13 @@ export const blueprintView = {
         this.topics = topics
 
         document.querySelector("#scene-title").textContent = `blueprint ${blueprint.name}`
-        document.querySelector("#scene-description").textContent = `${plural(modules.length, "module")}, ${plural(moduleEdges.length, "topic link")}${rpcCount ? `, ${plural(rpcCount, "RPC reference")}` : ""}. Each topic flies at its own height; pulses show data direction.${unfed ? ` ${unfed} inputs have no publisher (red).` : ""}${dangling ? ` ${dangling} outputs go nowhere.` : ""}`
+        document.querySelector("#scene-description").textContent = `${plural(modules.length, "module")}, ${plural(moduleEdges.length, "topic link")}${rpcCount ? `, ${plural(rpcCount, "RPC reference")}` : ""}. Each topic flies at its own height; moving dashes and arrows show which way data goes (tf left out: it reaches every module).${unfed ? ` ${unfed} inputs have no publisher (red).` : ""}${dangling ? ` ${dangling} outputs go nowhere.` : ""}`
         legend([
             ...topicList.filter((topic) => topic.publishers.length && topic.subscribers.length).slice(0, 7).map((topic) => [topicColor(topic.name, dark), topic.name]),
             ["#dc97ec", "RPC reference"], ["--danger", "input nobody publishes"], ["--modified", "module changed in this PR"],
         ])
         if (!keepCamera) {
-            world.frame(box, { direction: new THREE.Vector3(-0.2, 0.55, 1), padding: 0.95 })
+            world.frame(box, { direction: new THREE.Vector3(-0.2, 0.55, 1), padding: 1.12 })
         }
     },
 

@@ -1,6 +1,6 @@
 // Inside one file: classes are platforms, functions are buildings (height = lines), loops are rings around them,
 // constants are tanks, env vars float as beacons, calls arc between buildings, other files are gates at the edge.
-import { THREE, LineBatch, arc, css } from "../scene.js"
+import { THREE, LineBatch, arc, css, flowTube } from "../scene.js"
 import { layered } from "../layouts.js"
 import { heat, baseName, plural, touches, folderColor } from "../util.js"
 import { fileDetail, select, navigate, showTooltip, app as appState } from "../app.js"
@@ -238,8 +238,10 @@ export const fileView = {
             const isBack = item.kind === "internal" && item.from === item.to
             const points = isBack ? selfLoop(from) : arc(from, to, item.kind === "internal" ? 0.4 : 0.15, 22, 3)
             const color = isBack ? css("--danger") : item.kind === "internal" ? "#e8ad76" : item.kind === "in" ? "#83bbf4" : "#c9b37e"
-            const index = callLines.add(points, color, item.kind === "internal" ? 0.75 : 0.4)
-            callRefs[index] = { ...item, baseAlpha: item.kind === "internal" ? 0.75 : 0.4 }
+            const index = callLines.add(points, color, 0)
+            // thick tubes with moving dashes and an arrowhead, so calls read on a phone
+            const tube = flowTube(world, new THREE.CatmullRomCurve3(points), color, { radius: item.kind === "internal" ? 0.6 : 0.4, speed: 6, dash: 4, opacity: item.kind === "internal" ? 0.5 : 0.3 })
+            callRefs[index] = { ...item, baseAlpha: 0, tube }
         }
         // recursion between functions (A → B → A): mark the edges in cycles red
         const cycleSets = stronglyConnectedLocal(pending.filter((item) => item.kind === "internal").map((item) => ({ from: item.from, to: item.to })))
@@ -248,6 +250,14 @@ export const fileView = {
             if (ref?.kind === "internal" && cycleSets.some((set) => set.has(ref.from) && set.has(ref.to))) {
                 curve.color = new THREE.Color(css("--danger"))
                 ref.recursive = true
+                ref.tube?.traverse((node) => {
+                    if (node.material?.color) {
+                        node.material.color.set(css("--danger"))
+                    }
+                    if (node.material?.uniforms?.color) {
+                        node.material.uniforms.color.value.set(css("--danger"))
+                    }
+                })
             }
         })
         if (callLines.curves.length) {
@@ -307,18 +317,16 @@ export const fileView = {
         }
 
         // hover/select emphasis on call lines
-        const focusOn = (id) => {
-            callLines.restyle((curve, index) => {
-                const ref = callRefs[index]
-                if (!ref) {
-                    return 0
+        const focusOn = (rawId) => {
+            // the file itself being selected means "nothing in particular"
+            const id = rawId === path ? null : rawId
+            for (const ref of callRefs) {
+                if (!ref?.tube) {
+                    continue
                 }
-                if (!id) {
-                    return ref.baseAlpha
-                }
-                const hit = ref.from === id || ref.to === id || ref.target === id || ref.source === id
-                return hit ? 1 : ref.baseAlpha * 0.15
-            })
+                const hit = !id || ref.from === id || ref.to === id || ref.target === id || ref.source === id
+                ref.tube.userData.setStrength(hit ? 1 : 0.1)
+            }
         }
         this.focusOn = focusOn
         this.positions = positions

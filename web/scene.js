@@ -379,3 +379,48 @@ export function instancedBoxes(items, { colorOf, opacity = 1 } = {}) {
     }
     return mesh
 }
+
+/**
+ * A road with moving dashes and an arrowhead, so data visibly flows one way (borrowed from code-space's flow edges).
+ * @param {World} world
+ * @param {THREE.Curve<THREE.Vector3>} curve
+ * @param {string} color
+ */
+export function flowTube(world, curve, color, { radius = 0.35, speed = 6, dash = 3.5, opacity = 0.3, arrow = true } = {}) {
+    const group = new THREE.Group()
+    const length = curve.getLength()
+    const geometry = new THREE.TubeGeometry(curve, Math.max(24, Math.round(length * 2)), radius, 8, false)
+    const road = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }))
+    group.add(road)
+    const uniforms = { time: { value: 0 }, routeLength: { value: length }, color: { value: new THREE.Color(color) }, speed: { value: speed }, dash: { value: dash }, strength: { value: 1 } }
+    const dashes = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(24, Math.round(length * 2)), radius * 1.15, 8, false), new THREE.ShaderMaterial({
+        uniforms,
+        transparent: true, depthWrite: false, toneMapped: false,
+        vertexShader: "varying float along; uniform float routeLength; void main() { along = uv.x * routeLength; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+        fragmentShader: `uniform float time; uniform float speed; uniform float dash; uniform vec3 color; uniform float strength; varying float along;
+            void main() {
+                float phase = mod(along - time * speed, dash);
+                if (phase > dash * 0.3) discard;
+                gl_FragColor = vec4(mix(color, vec3(1.0), 0.25), 0.95 * strength);
+            }`,
+    }))
+    group.add(dashes)
+    if (arrow) {
+        const end = curve.getPointAt(1)
+        const direction = end.clone().sub(curve.getPointAt(Math.max(0, 1 - 2 / length))).normalize()
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(radius * 3.2, radius * 7, 12), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }))
+        cone.position.copy(end.clone().addScaledVector(direction, -radius * 3.5))
+        cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction)
+        group.add(cone)
+    }
+    world.animate((time) => {
+        uniforms.time.value = time
+    })
+    group.userData.setStrength = (value) => {
+        uniforms.strength.value = value
+        road.material.opacity = opacity * value
+        group.children.at(-1).material.opacity = arrow ? 0.95 * value : group.children.at(-1).material.opacity
+    }
+    world.add(group)
+    return group
+}

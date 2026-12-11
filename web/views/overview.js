@@ -1,6 +1,6 @@
 // PR overview: one block per part of the change (a Rust crate + its wrapper, a module, ...), sized by lines changed,
 // with import counts (blue) and stream topics (green, matched by name like blueprint wiring) between them.
-import { THREE, LineBatch, css } from "../scene.js"
+import { THREE, LineBatch, css, flowTube } from "../scene.js"
 import { layered } from "../layouts.js"
 import { h, fill, api, plural, baseName, folderColor, topicColor } from "../util.js"
 import { select, navigate, showTooltip, openDiff, app as appState } from "../app.js"
@@ -10,8 +10,8 @@ const fmtCount = (value) => (value >= 1000 ? `${(value / 1000).toFixed(1)}k` : S
 
 export const overviewView = {
     layers: () => ["imports", "topics"],
-    layouts: () => [["hub", "Hub"], ["flow", "Flow"]],
-    filters: () => [],
+    layouts: () => [["pull", "By pull"], ["flow", "Flow"]],
+    filters: () => ["showUnchanged"],
 
     sourceList(app, container) {
         const data = this.data
@@ -30,9 +30,9 @@ export const overviewView = {
         const dark = world.dark
         const data = await api("/api/overview")
         this.data = data
-        const layout = app.layout.overview ?? "hub"
+        const layout = app.layout.overview ?? "pull"
         const groups = data.groups
-        const neighbors = matchMedia("(max-width: 820px)").matches ? [] : data.neighbors
+        const neighbors = app.filters.showUnchanged ? data.neighbors : []
 
         // place groups left → right along the flow of topics and imports (who feeds whom)
         const ids = [...groups.map((group) => group.id), ...neighbors.map((neighbor) => neighbor.id)]
@@ -45,24 +45,66 @@ export const overviewView = {
         groups.forEach((group, index) => sizes.set(group.id, sizeOf(group)))
         neighbors.forEach((neighbor) => sizes.set(neighbor.id, 9))
         const maxSize = Math.max(...sizes.values())
-        if (layout === "hub") {
-            // the biggest part in the middle, the other parts around it, unchanged code on an outer ring
-            const sorted = [...groups].sort((a, b) => sizes.get(b.id) - sizes.get(a.id))
-            const hub = sorted[0]
-            positions.set(hub.id, new THREE.Vector3(0, 0, 0))
-            const rest = sorted.slice(1)
-            // order the ring so parts that talk to each other sit next to each other
-            const talks = (a, b) => data.topics.filter((topic) => (topic.from === a && topic.to === b) || (topic.from === b && topic.to === a)).length + data.imports.filter((edge) => (edge.from === a && edge.to === b) || (edge.from === b && edge.to === a)).length
-            rest.sort((a, b) => talks(b.id, hub.id) - talks(a.id, hub.id))
-            const ringRadius = sizes.get(hub.id) / 2 + Math.max(...rest.map((group) => sizes.get(group.id)), 10) / 2 + 26
-            rest.forEach((group, index) => {
-                const angle = Math.PI * 0.75 + (index / Math.max(rest.length, 1)) * Math.PI * 2
-                positions.set(group.id, new THREE.Vector3(Math.cos(angle) * ringRadius, 0, Math.sin(angle) * ringRadius))
-            })
-            neighbors.forEach((neighbor, index) => {
-                const angle = Math.PI * 0.75 + ((index + 0.5) / Math.max(neighbors.length, 1)) * Math.PI * 2
-                positions.set(neighbor.id, new THREE.Vector3(Math.cos(angle) * (ringRadius + 42), -2, Math.sin(angle) * (ringRadius + 42)))
-            })
+        // how strongly two parts pull on each other: streams count double, imports once
+        const pull = new Map()
+        const addPull = (a, b, amount) => {
+            const key = [a, b].sort().join("|")
+            pull.set(key, (pull.get(key) ?? 0) + amount)
+        }
+        data.topics.forEach((topic) => addPull(topic.from, topic.to, 2))
+        data.imports.forEach((edge) => addPull(edge.from, edge.to, edge.count))
+        data.neighborEdges.forEach((edge) => neighbors.some((neighbor) => neighbor.id === edge.to) && addPull(edge.from, edge.to, Math.sqrt(edge.count)))
+        if (layout === "pull") {
+            // force layout: springs shortened by pull, every pair pushed apart by their sizes; fixed start, fixed steps
+            const nodes = ids.map((id, index) => ({ id, x: Math.cos(index * 2.39996) * (20 + index * 9), z: Math.sin(index * 2.39996) * (20 + index * 9), vx: 0, vz: 0, r: sizes.get(id) * 0.75 + 6 }))
+            const byId = new Map(nodes.map((node) => [node.id, node]))
+            const springs = [...pull].map(([key, weight]) => {
+                const [a, b] = key.split("|")
+                return { a: byId.get(a), b: byId.get(b), weight }
+            }).filter((spring) => spring.a && spring.b)
+            const maxWeight = Math.max(1, ...springs.map((spring) => spring.weight))
+            for (let step = 0; step < 400; step++) {
+                const cooling = 1 - step / 400
+                for (const a of nodes) {
+                    for (const b of nodes) {
+                        if (a === b) {
+                            continue
+                        }
+                        const dx = a.x - b.x
+                        const dz = a.z - b.z
+                        const distance = Math.max(0.5, Math.hypot(dx, dz))
+                        const minimum = a.r + b.r
+                        // strong push when overlapping, gentle long-range push otherwise
+                        const push = distance < minimum ? (minimum - distance) * 0.5 : 600 / (distance * distance)
+                        a.vx += (dx / distance) * push
+                        a.vz += (dz / distance) * push
+                    }
+                }
+                for (const spring of springs) {
+                    const dx = spring.b.x - spring.a.x
+                    const dz = spring.b.z - spring.a.z
+                    const distance = Math.max(0.5, Math.hypot(dx, dz))
+                    const rest = spring.a.r + spring.b.r + 6
+                    const strength = 0.02 + 0.1 * (spring.weight / maxWeight)
+                    const force = (distance - rest) * strength
+                    spring.a.vx += (dx / distance) * force
+                    spring.a.vz += (dz / distance) * force
+                    spring.b.vx -= (dx / distance) * force
+                    spring.b.vz -= (dz / distance) * force
+                }
+                for (const node of nodes) {
+                    // a weak pull to the middle keeps loners from flying off
+                    node.vx -= node.x * 0.004
+                    node.vz -= node.z * 0.004
+                    node.x += Math.max(-8, Math.min(8, node.vx)) * cooling
+                    node.z += Math.max(-8, Math.min(8, node.vz)) * cooling
+                    node.vx *= 0.5
+                    node.vz *= 0.5
+                }
+            }
+            for (const node of nodes) {
+                positions.set(node.id, new THREE.Vector3(node.x, neighbors.some((neighbor) => neighbor.id === node.id) ? -2 : 0, node.z))
+            }
         } else {
             const columnX = new Map()
             const byLayer = new Map()
@@ -92,6 +134,7 @@ export const overviewView = {
         this.groupObjects = new Map()
         this.fileObjects = new Map()
         this.focusLabels = []
+        this.flowTubes = []
         this.positions = positions
         this.sizes = sizes
         for (const group of groups) {
@@ -145,58 +188,42 @@ export const overviewView = {
             const direction = toward.clone().sub(center).setY(0).normalize()
             return center.clone().add(direction.multiplyScalar(size * 0.5)).setY(2)
         }
+        // one arc per direction between two parts, streams and imports merged; labels appear only when a part is tapped
+        const directions = new Map()
+        const directionFor = (from, to) => {
+            const key = `${from}|${to}`
+            if (!directions.has(key)) {
+                directions.set(key, { from, to, topics: [], imports: 0 })
+            }
+            return directions.get(key)
+        }
         if (app.layers.topics) {
-            // one arc per direction between two parts, its label listing every stream it carries
-            const pairs = new Map()
-            for (const topic of data.topics) {
-                const key = `${topic.from}|${topic.to}`
-                if (!pairs.has(key)) {
-                    pairs.set(key, { from: topic.from, to: topic.to, topics: [] })
-                }
-                pairs.get(key).topics.push(topic)
-            }
-            for (const pair of pairs.values()) {
-                const reverse = pairs.has(`${pair.to}|${pair.from}`)
-                const from = edgePoint(pair.from, positions.get(pair.to))
-                const to = edgePoint(pair.to, positions.get(pair.from))
-                // the two directions bow to opposite sides so both stay visible
-                const side = new THREE.Vector3().subVectors(to, from).cross(new THREE.Vector3(0, 1, 0)).normalize().multiplyScalar(reverse ? 7 : 0)
-                const height = 12 + from.distanceTo(to) * 0.12
-                const curve = new THREE.CubicBezierCurve3(from, from.clone().add(side).setY(height), to.clone().add(side).setY(height), to)
-                const color = topicColor(pair.topics[0].name, dark)
-                world.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.3 + 0.15 * pair.topics.length, 8, false), new THREE.MeshBasicMaterial({ color: "#50ce68", transparent: true, opacity: 0.75 })))
-                const index = lines.add(curve.getPoints(40), "#9ff0b4", 1)
-                refs[index] = pair
-                // one label per pair of parts, listing both directions, drawn with the first direction's arc
-                if (reverse && pair.from > pair.to) {
-                    continue
-                }
-                const nameOf = (id) => data.groups.find((group) => group.id === id)?.name ?? id
-                const topicLines = (direction) => direction.topics.slice(0, 5).map((topic) => `${topic.name} <span style="opacity:.6">${topic.type}</span>`).join("<br>") + (direction.topics.length > 5 ? `<br>+${direction.topics.length - 5} more` : "")
-                const back = pairs.get(`${pair.to}|${pair.from}`)
-                const html = `<span class="pill-head">${nameOf(pair.from)} → ${nameOf(pair.to)}</span><br>${topicLines(pair)}` + (back ? `<br><span class="pill-head">${nameOf(back.from)} → ${nameOf(back.to)}</span><br>${topicLines(back)}` : "")
-                const outward = new THREE.Vector3().subVectors(to, from).cross(new THREE.Vector3(0, 1, 0)).normalize()
-                world.label(`<span class="edge-pill topic">${html}</span>`, from.clone().add(to).multiplyScalar(0.5).add(outward.multiplyScalar(12)).setY(height * 0.8), "edge-label", true)
-            }
+            data.topics.forEach((topic) => directionFor(topic.from, topic.to).topics.push(topic))
         }
         if (app.layers.imports) {
-            for (const edge of [...data.imports, ...data.neighborEdges]) {
-                if (!positions.has(edge.from) || !positions.has(edge.to)) {
-                    continue
-                }
-                const from = edgePoint(edge.from, positions.get(edge.to))
-                const to = edgePoint(edge.to, positions.get(edge.from))
-                const mid = from.clone().add(to).multiplyScalar(0.5).setY(3 + from.distanceTo(to) * 0.08)
-                const curve = new THREE.QuadraticBezierCurve3(from, mid, to)
-                const isNeighbor = edge.to.startsWith("ext:")
-                const color = isNeighbor ? (dark ? "#4a5664" : "#b8c2cc") : "#7aa7d9"
-                world.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 30, Math.min(1.4, 0.25 + Math.sqrt(edge.count) * 0.18), 8, false), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: isNeighbor ? 0.35 : 0.7 })))
-                const index = lines.add(curve.getPoints(30), color, 0.9)
-                refs[index] = edge
-                if (!isNeighbor) {
-                    world.label(`<span class="edge-pill import">${edge.count} import${edge.count === 1 ? "" : "s"}</span>`, curve.getPoint(0.5).add(new THREE.Vector3(0, 1.5, 0)), "edge-label", true)
-                }
+            data.imports.forEach((edge) => {
+                directionFor(edge.from, edge.to).imports += edge.count
+            })
+            data.neighborEdges.forEach((edge) => positions.has(edge.to) && (directionFor(edge.from, edge.to).imports += edge.count))
+        }
+        this.directions = [...directions.values()]
+        for (const direction of this.directions) {
+            if (!positions.has(direction.from) || !positions.has(direction.to)) {
+                continue
             }
+            const reverse = directions.has(`${direction.to}|${direction.from}`)
+            const from = edgePoint(direction.from, positions.get(direction.to))
+            const to = edgePoint(direction.to, positions.get(direction.from))
+            const side = new THREE.Vector3().subVectors(to, from).cross(new THREE.Vector3(0, 1, 0)).normalize().multiplyScalar(reverse ? 4 : 0)
+            const height = 6 + from.distanceTo(to) * 0.18
+            const curve = new THREE.CubicBezierCurve3(from, from.clone().add(side).setY(height), to.clone().add(side).setY(height), to)
+            const isNeighbor = direction.to.startsWith("ext:")
+            const hasStreams = direction.topics.length > 0
+            const weight = direction.topics.length * 2 + Math.sqrt(direction.imports)
+            const color = hasStreams ? "#50ce68" : isNeighbor ? (dark ? "#4a5664" : "#b8c2cc") : "#7aa7d9"
+            const tube = flowTube(world, curve, color, { radius: Math.min(1.1, 0.25 + Math.sqrt(weight) * 0.16), speed: hasStreams ? 7 : 0, dash: hasStreams ? 4 : 1e6, opacity: hasStreams ? 0.35 : 0.45 })
+            this.flowTubes.push({ tube, from: direction.from, to: direction.to })
+            direction.labelAt = curve.getPoint(0.5).add(side.clone().normalize().multiplyScalar(reverse ? 6 : 0)).add(new THREE.Vector3(0, 2, 0))
         }
         world.batch(lines)
         this.lines = lines
@@ -225,7 +252,7 @@ export const overviewView = {
 
         const total = groups.reduce((sum, group) => sum + group.files.length, 0)
         document.querySelector("#scene-title").textContent = data.title
-        document.querySelector("#scene-description").textContent = `${plural(total, "changed file")} in ${plural(groups.length, "part")}. Blue = imports between parts, colored arcs = streams (an output feeding an input of the same name), grey = unchanged code it uses most.`
+        document.querySelector("#scene-description").textContent = `${plural(total, "changed file")} in ${plural(groups.length, "part")}, placed by how much they talk to each other. Green moving arcs carry streams, blue arcs are imports. Tap a part to see what each arc carries.`
         legend([["--added", "added file"], ["--modified", "modified file"], ["#7aa7d9", "imports between parts"], ["#50ce68", "streams (topics) between parts"]])
         this.sourceList(app, document.querySelector("#files"))
         if (!keepCamera) {
@@ -256,18 +283,25 @@ export const overviewView = {
                 object.material.opacity = !groupId || id === groupId ? 1 : 0.18
             }
         }
-        this.lines?.restyle((curve, index) => {
-            const ref = this.refs[index]
-            if (!ref || !groupId) {
-                return 0.9
-            }
-            return ref.from === groupId || ref.to === groupId ? 1 : 0.06
-        })
+
+        for (const entry of this.flowTubes ?? []) {
+            entry.tube.userData.setStrength(!groupId || entry.from === groupId || entry.to === groupId ? 1 : 0.12)
+        }
         if (!groupId) {
             if (this.overviewBox) {
                 world.frame(this.overviewBox, { direction: new THREE.Vector3(0, 1.3, 0.8), padding: 1.05 })
             }
             return
+        }
+        const nameOf = (id) => this.data.groups.find((group) => group.id === id)?.name ?? id.replace(/^ext:/, "")
+        for (const direction of this.directions ?? []) {
+            if ((direction.from !== groupId && direction.to !== groupId) || !direction.labelAt) {
+                continue
+            }
+            const streams = direction.topics.slice(0, 5).map((topic) => `${topic.name} <span style="opacity:.6">${topic.type}</span>`).join("<br>") + (direction.topics.length > 5 ? `<br>+${direction.topics.length - 5} more` : "")
+            const imports = direction.imports ? `<span class="pill-head">${direction.imports} import${direction.imports === 1 ? "" : "s"}</span>` : ""
+            const html = `<span class="pill-head">${nameOf(direction.from)} → ${nameOf(direction.to)}</span>${streams ? `<br>${streams}` : ""}${imports ? `<br>${imports}` : ""}`
+            this.focusLabels.push(world.label(`<span class="edge-pill topic">${html}</span>`, direction.labelAt, "edge-label", true))
         }
         const center = this.positions.get(groupId)
         const size = this.sizes.get(groupId)

@@ -37,6 +37,7 @@ export const FILTERS = {
     callers: { label: "Show callers (upward)" },
     heightByDepth: { label: "Height = import depth (DAG)", title: "Raise each file by how many layers of imports sit under it: foundations on the ground, entry points on top" },
     neighbors: { label: "Show neighbors (tap to pin)" },
+    showUnchanged: { label: "Show unchanged code it uses" },
 }
 
 export const app = {
@@ -44,7 +45,7 @@ export const app = {
     world: null,
     route: { view: "universe" },
     layers: { imports: true, calls: true, env: true, consts: true, structure: true, externals: true, topics: true, rpc: true, assets: true },
-    filters: { hideTests: true, bigOnly: false, hideStdlib: true, changedOnly: false, hardcoded: false, tangles: false, complexity: false, callers: false, heightByDepth: false, neighbors: true },
+    filters: { hideTests: true, bigOnly: false, hideStdlib: true, changedOnly: false, hardcoded: false, tangles: false, complexity: false, callers: false, heightByDepth: false, neighbors: true, showUnchanged: false },
     layout: {},
     selection: null,
     fileCache: new Map(),
