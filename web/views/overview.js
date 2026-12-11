@@ -216,16 +216,18 @@ export const overviewView = {
             }
             const areaSize = area.getSize(new THREE.Vector3())
             const areaCenter = area.getCenter(new THREE.Vector3())
-            const floor = new THREE.Mesh(roundedSlab(Math.max(areaSize.x, areaSize.z), 0.5, 6), new THREE.MeshStandardMaterial({ color: dark ? "#1a2734" : "#d9e4ee", transparent: true, opacity: 0.85 }))
+            // a glass box around the folder's parts: faint floor and walls, crisp edges, so the parts show clearly through it
+            const floorY = Math.min(...members.map((id) => positions.get(id).y)) - 0.6
+            const topY = Math.max(...members.map((id) => positions.get(id).y + sizes.get(id) * 0.6)) + 3
+            const height = topY - floorY
+            const floor = new THREE.Mesh(roundedSlab(Math.max(areaSize.x, areaSize.z), 0.3, 6), new THREE.MeshStandardMaterial({ color: dark ? "#1a2734" : "#d9e4ee", transparent: true, opacity: 0.35, depthWrite: false }))
             floor.scale.set(areaSize.x / Math.max(areaSize.x, areaSize.z), 1, areaSize.z / Math.max(areaSize.x, areaSize.z))
-            const floorY = Math.min(...members.map((id) => positions.get(id).y))
-            floor.position.set(areaCenter.x, floorY - 0.6, areaCenter.z)
+            floor.position.set(areaCenter.x, floorY, areaCenter.z)
             world.add(floor)
-            const border = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(areaSize.x, 0.01, areaSize.z)), new THREE.LineDashedMaterial({ color: dark ? "#83bbf4" : "#236eb4", dashSize: 2, gapSize: 1.5 }))
-            border.computeLineDistances()
-            border.position.set(areaCenter.x, floorY - 0.05, areaCenter.z)
-            world.add(border)
-            world.label(`<span class="container-label">${escapeHtml(container.name)}/</span>`, new THREE.Vector3(area.min.x + 3, floorY + 0.5, area.min.z + 3), "tree-file", true)
+            const shell = new THREE.BoxGeometry(areaSize.x, height, areaSize.z).translate(areaCenter.x, floorY + height / 2, areaCenter.z)
+            world.add(new THREE.Mesh(shell, new THREE.MeshBasicMaterial({ color: dark ? "#83bbf4" : "#236eb4", transparent: true, opacity: 0.04, depthWrite: false, side: THREE.DoubleSide })))
+            world.add(new THREE.LineSegments(new THREE.EdgesGeometry(shell), new THREE.LineBasicMaterial({ color: dark ? "#83bbf4" : "#236eb4", transparent: true, opacity: 0.55 })))
+            world.label(`<span class="container-label">${escapeHtml(container.name)}/</span>`, new THREE.Vector3(area.min.x + 3, topY, area.min.z + 3), "tree-file", true)
         }
         const box = new THREE.Box3()
         this.groupObjects = new Map()
