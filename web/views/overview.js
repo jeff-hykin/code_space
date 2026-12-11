@@ -357,48 +357,61 @@ export const overviewView = {
             list.sort((a, b) => (positions.get(outgoing ? a.to : a.from)?.z ?? 0) - (positions.get(outgoing ? b.to : b.from)?.z ?? 0))
         }
         const slotOffset = (index, count, size) => (count <= 1 ? 0 : ((index / (count - 1)) - 0.5) * size * 0.7)
+        // streams (transport) arc over the top of the boxes; imports run underneath them
         for (const direction of this.directions) {
             if (!positions.has(direction.from) || !positions.has(direction.to)) {
                 continue
             }
-            const reverse = directions.has(`${direction.to}|${direction.from}`)
-            let curve
-            if (layout === "flow" && direction.to.startsWith("ext:")) {
-                const from = positions.get(direction.from).clone().setY(positions.get(direction.from).y + 3)
-                const to = positions.get(direction.to).clone().setY(positions.get(direction.to).y)
-                curve = new THREE.QuadraticBezierCurve3(from, new THREE.Vector3(from.x, to.y, from.z), to)
-            } else if (layout === "flow") {
-                // like the dimos-react graph: leave from the right side, enter on the left side, flat S-curves
+            const isNeighbor = direction.to.startsWith("ext:")
+            const lanes = []
+            if (direction.topics.length) {
+                lanes.push("stream")
+            }
+            if (direction.imports) {
+                lanes.push("import")
+            }
+            for (const lane of lanes) {
+                const above = lane === "stream"
+                let curve
                 const fromCenter = positions.get(direction.from)
                 const toCenter = positions.get(direction.to)
-                const outs = portSlots.get(`out:${direction.from}`) ?? []
-                const ins = portSlots.get(`in:${direction.to}`) ?? []
-                const fromZ = fromCenter.z + slotOffset(outs.indexOf(direction), outs.length, sizes.get(direction.from))
-                const toZ = toCenter.z + slotOffset(ins.indexOf(direction), ins.length, sizes.get(direction.to))
-                const from = new THREE.Vector3(fromCenter.x + sizes.get(direction.from) / 2, fromCenter.y + 1.2, fromZ)
-                const to = new THREE.Vector3(toCenter.x - sizes.get(direction.to) / 2 - 0.2, toCenter.y + 1.2, toZ)
-                if (to.x > from.x + 4) {
-                    const half = Math.max((to.x - from.x) / 2, 8)
-                    curve = new THREE.CubicBezierCurve3(from, from.clone().add(new THREE.Vector3(half, 0, 0)), to.clone().add(new THREE.Vector3(-half, 0, 0)), to)
+                if (isNeighbor) {
+                    const from = fromCenter.clone().setY(fromCenter.y + 3)
+                    const to = toCenter.clone()
+                    curve = new THREE.QuadraticBezierCurve3(from, new THREE.Vector3(from.x, to.y, from.z), to)
+                } else if (layout === "flow") {
+                    const outs = portSlots.get(`out:${direction.from}`) ?? []
+                    const ins = portSlots.get(`in:${direction.to}`) ?? []
+                    const fromZ = fromCenter.z + slotOffset(outs.indexOf(direction), outs.length, sizes.get(direction.from))
+                    const toZ = toCenter.z + slotOffset(ins.indexOf(direction), ins.length, sizes.get(direction.to))
+                    // streams leave near the top of the room, imports from under the slab
+                    const fromY = above ? fromCenter.y + 4 : fromCenter.y - 0.6
+                    const toY = above ? toCenter.y + 4 : toCenter.y - 0.6
+                    const from = new THREE.Vector3(fromCenter.x + sizes.get(direction.from) / 2, fromY, fromZ)
+                    const to = new THREE.Vector3(toCenter.x - sizes.get(direction.to) / 2 - 0.2, toY, toZ)
+                    const bend = above ? 1 : -1
+                    if (to.x > from.x + 4) {
+                        const half = Math.max((to.x - from.x) / 2, 8)
+                        const dip = bend * (3 + (to.x - from.x) * 0.04)
+                        curve = new THREE.CubicBezierCurve3(from, from.clone().add(new THREE.Vector3(half, dip, 0)), to.clone().add(new THREE.Vector3(-half, dip, 0)), to)
+                    } else {
+                        const lift = bend * (10 + Math.abs(to.x - from.x) * 0.08)
+                        curve = new THREE.CubicBezierCurve3(from, from.clone().add(new THREE.Vector3(18, lift, 0)), to.clone().add(new THREE.Vector3(-18, lift, 0)), to)
+                    }
                 } else {
-                    // backwards (feedback): loop out right, over the top, and back in from the left
-                    const lift = 10 + Math.abs(to.x - from.x) * 0.08
-                    curve = new THREE.CubicBezierCurve3(from, from.clone().add(new THREE.Vector3(18, lift, 0)), to.clone().add(new THREE.Vector3(-18, lift, 0)), to)
+                    const from = edgePoint(direction.from, toCenter).setY(above ? fromCenter.y + 4 : fromCenter.y - 0.6)
+                    const to = edgePoint(direction.to, fromCenter).setY(above ? toCenter.y + 4 : toCenter.y - 0.6)
+                    const offset = (above ? 1 : -1) * (6 + from.distanceTo(to) * 0.15)
+                    curve = new THREE.CubicBezierCurve3(from, from.clone().setY(from.y + offset), to.clone().setY(to.y + offset), to)
                 }
-            } else {
-                const from = edgePoint(direction.from, positions.get(direction.to))
-                const to = edgePoint(direction.to, positions.get(direction.from))
-                const side = new THREE.Vector3().subVectors(to, from).cross(new THREE.Vector3(0, 1, 0)).normalize().multiplyScalar(reverse ? 4 : 0)
-                const height = Math.max(from.y, to.y) + 6 + from.distanceTo(to) * 0.18
-                curve = new THREE.CubicBezierCurve3(from, from.clone().add(side).setY(height), to.clone().add(side).setY(height), to)
+                const weight = above ? direction.topics.length * 2 : Math.sqrt(direction.imports)
+                const color = above ? "#50ce68" : isNeighbor ? (dark ? "#4a5664" : "#b8c2cc") : "#7aa7d9"
+                const tube = flowTube(world, curve, color, isNeighbor ? { radius: 0.12, speed: 0, dash: 1e6, opacity: 0.18, arrow: false } : { radius: Math.min(0.7, 0.22 + Math.sqrt(weight) * 0.1), speed: above ? 7 : 0, dash: above ? 4 : 1e6, opacity: above ? 0.4 : 0.5 })
+                this.flowTubes.push({ tube, from: direction.from, to: direction.to })
+                if (above || !direction.topics.length) {
+                    direction.labelAt = curve.getPoint(0.5).add(new THREE.Vector3(0, 2.5, 0))
+                }
             }
-            const isNeighbor = direction.to.startsWith("ext:")
-            const hasStreams = direction.topics.length > 0
-            const weight = direction.topics.length * 2 + Math.sqrt(direction.imports)
-            const color = hasStreams ? "#50ce68" : isNeighbor ? (dark ? "#4a5664" : "#b8c2cc") : "#7aa7d9"
-            const tube = flowTube(world, curve, color, isNeighbor ? { radius: 0.12, speed: 0, dash: 1e6, opacity: 0.18, arrow: false } : { radius: Math.min(0.7, 0.22 + Math.sqrt(weight) * 0.1), speed: hasStreams ? 7 : 0, dash: hasStreams ? 4 : 1e6, opacity: hasStreams ? 0.4 : 0.5 })
-            this.flowTubes.push({ tube, from: direction.from, to: direction.to })
-            direction.labelAt = curve.getPoint(0.5).add(new THREE.Vector3(0, 2.5, 0))
         }
         world.batch(lines)
         // a faint grid floor under everything, like code-space
