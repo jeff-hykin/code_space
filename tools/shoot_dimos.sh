@@ -17,4 +17,5 @@ shoot 8777 dimos tools/shots/dimos.json
 for pr in $PRS; do IFS=: read n p slug <<< "$pr"; shoot "$p" "pr_$slug" tools/shots/pr.json; done
 shoot 8786 rust_function tools/shots/target.json
 shoot 8787 branch_restart_module_hosted tools/shots/target.json
+CODE_SPACE_MOBILE=1 shoot 8777 mobile tools/shots/mobile.json
 echo "all done"
