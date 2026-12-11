@@ -131,6 +131,7 @@ export async function render() {
     $("#loading").hidden = false
     if (!sameView) {
         showTab("inspect")
+        showPeek(null)
         // a new place starts with nothing selected (views that focus something select it themselves)
         if (app.selection) {
             select(null, { quiet: true })
@@ -296,12 +297,37 @@ function renderSourceList(view) {
 /** Select something (from the scene, the explorer or the tour) and show it in the inspector. */
 const isPhone = () => matchMedia("(max-width: 820px)").matches
 
+/** One line about the selection, with "Go inside" when there is an inside. */
+function showPeek(info) {
+    const peek = $("#peek")
+    if (!info) {
+        peek.hidden = true
+        document.body.classList.remove("peeking")
+        return
+    }
+    const view = VIEWS[app.route.view]
+    const summary = view.describe?.(app, info) ?? {}
+    const file = info.type === "file" ? app.filesByPath.get(info.id) : null
+    const title = summary.title ?? (info.type === "symbol" ? info.id.split("::")[1] : baseName(info.id ?? ""))
+    const line = summary.line ?? (file ? `${file.lines} lines${file.changed ? ` · ${file.changed}` : ""} · imported by ${file.metrics.fanIn}` : info.type)
+    const inside = summary.inside ?? (info.type === "file" ? () => navigate({ view: "file", path: info.id }) : info.type === "symbol" ? () => navigate({ view: "function", path: info.id.split("::")[0], symbol: info.id.split("::")[1] }) : null)
+    $("#peek-title").textContent = title
+    $("#peek-line").textContent = line
+    fill($("#peek-actions"),
+        inside ? h("button", { class: "primary", onclick: inside }, "Go inside") : null,
+        h("button", { onclick: () => $("#inspector").classList.add("open"), title: "Details" }, "ⓘ"),
+    )
+    peek.hidden = false
+    document.body.classList.add("peeking")
+}
+
 export async function select(info, { fly = false, quiet = false } = {}) {
     app.selection = info
-    // phones: a selection opens the details sheet, tapping empty space closes it
+    // phones: a tap gives a one-line peek (the view zooms in visually); ⓘ opens the full details sheet
     if (isPhone() && !quiet) {
-        $("#inspector").classList.toggle("open", !!info)
+        $("#inspector").classList.remove("open")
         $("#explorer").classList.remove("open")
+        showPeek(info)
     }
     const view = VIEWS[app.route.view]
     view.highlight?.(app, info, { fly })

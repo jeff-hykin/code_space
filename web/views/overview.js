@@ -32,7 +32,7 @@ export const overviewView = {
         this.data = data
         const layout = app.layout.overview ?? "hub"
         const groups = data.groups
-        const neighbors = data.neighbors
+        const neighbors = matchMedia("(max-width: 820px)").matches ? [] : data.neighbors
 
         // place groups left → right along the flow of topics and imports (who feeds whom)
         const ids = [...groups.map((group) => group.id), ...neighbors.map((neighbor) => neighbor.id)]
@@ -89,6 +89,11 @@ export const overviewView = {
 
         // group platforms: label, kind, files and +/- lines; changed files stand on them as small buildings
         const box = new THREE.Box3()
+        this.groupObjects = new Map()
+        this.fileObjects = new Map()
+        this.focusLabels = []
+        this.positions = positions
+        this.sizes = sizes
         for (const group of groups) {
             const center = positions.get(group.id)
             const size = sizes.get(group.id)
@@ -97,6 +102,7 @@ export const overviewView = {
             const platform = new THREE.Mesh(new THREE.BoxGeometry(size, 1.2, size).translate(0, 0.6, 0), new THREE.MeshStandardMaterial({ color, roughness: 0.8 }))
             platform.position.copy(center)
             world.add(world.pickable(platform, { type: "group", id: group.id, group }))
+            this.groupObjects.set(group.id, { group, objects: [platform] })
             const edgeLines = new THREE.LineSegments(new THREE.EdgesGeometry(platform.geometry), new THREE.LineBasicMaterial({ color: dark ? "#c2d8e5" : "#587389", transparent: true, opacity: 0.5 }))
             edgeLines.position.copy(center)
             world.add(edgeLines)
@@ -111,7 +117,9 @@ export const overviewView = {
                 const color = file.status === "added" ? css("--added") : file.status === "deleted" ? css("--deleted") : css("--modified")
                 const building = new THREE.Mesh(new THREE.BoxGeometry(cell * 0.7, height, cell * 0.7).translate(0, height / 2, 0), new THREE.MeshStandardMaterial({ color, roughness: 0.6 }))
                 building.position.set(center.x - size * 0.4 + cell * (column + 0.5), 1.2, center.z - size * 0.4 + cell * (row + 0.5))
-                world.add(world.pickable(building, { type: "file", id: file.path }))
+                world.add(world.pickable(building, { type: "file", id: file.path, group: group.id }))
+                this.groupObjects.get(group.id).objects.push(building)
+                this.fileObjects.set(file.path, { building, group: group.id, file })
             })
             const title = isOther ? `other changes (${group.folders.length} folders)` : group.name
             const subtitle = `${group.kind} · ${plural(group.files.length, "file")} · <span style="color:var(--added)">+${fmtCount(group.additions)}</span> <span style="color:var(--deleted)">−${fmtCount(group.deletions)}</span>`
@@ -159,10 +167,16 @@ export const overviewView = {
                 world.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.3 + 0.15 * pair.topics.length, 8, false), new THREE.MeshBasicMaterial({ color: "#50ce68", transparent: true, opacity: 0.75 })))
                 const index = lines.add(curve.getPoints(40), "#9ff0b4", 1)
                 refs[index] = pair
-                const names = pair.topics.slice(0, 5).map((topic) => `${topic.name} <span style="opacity:.6">${topic.type}</span>`).join("<br>") + (pair.topics.length > 5 ? `<br>+${pair.topics.length - 5} more` : "")
-                // the label sits out to the side of its arc so it doesn't collide with the part names
-                const outward = side.lengthSq() ? side.clone().normalize() : new THREE.Vector3().subVectors(to, from).cross(new THREE.Vector3(0, 1, 0)).normalize()
-                world.label(`<span class="edge-pill topic">${names}</span>`, curve.getPoint(0.5).add(outward.multiplyScalar(12)).add(new THREE.Vector3(0, 4, 0)), "edge-label", true)
+                // one label per pair of parts, listing both directions, drawn with the first direction's arc
+                if (reverse && pair.from > pair.to) {
+                    continue
+                }
+                const nameOf = (id) => data.groups.find((group) => group.id === id)?.name ?? id
+                const topicLines = (direction) => direction.topics.slice(0, 5).map((topic) => `${topic.name} <span style="opacity:.6">${topic.type}</span>`).join("<br>") + (direction.topics.length > 5 ? `<br>+${direction.topics.length - 5} more` : "")
+                const back = pairs.get(`${pair.to}|${pair.from}`)
+                const html = `<span class="pill-head">${nameOf(pair.from)} → ${nameOf(pair.to)}</span><br>${topicLines(pair)}` + (back ? `<br><span class="pill-head">${nameOf(back.from)} → ${nameOf(back.to)}</span><br>${topicLines(back)}` : "")
+                const outward = new THREE.Vector3().subVectors(to, from).cross(new THREE.Vector3(0, 1, 0)).normalize()
+                world.label(`<span class="edge-pill topic">${html}</span>`, from.clone().add(to).multiplyScalar(0.5).add(outward.multiplyScalar(12)).setY(height * 0.8), "edge-label", true)
             }
         }
         if (app.layers.imports) {
@@ -185,6 +199,9 @@ export const overviewView = {
             }
         }
         world.batch(lines)
+        this.lines = lines
+        this.refs = refs
+        this.overviewBox = box.clone()
 
         world.on("hover", (info, event) => {
             if (!info) {
@@ -199,7 +216,7 @@ export const overviewView = {
                 showTooltip(event, info.neighbor.name, `imported ${info.neighbor.count} times by the changed code (unchanged)`)
             }
         })
-        world.on("click", (info) => select(info))
+        world.on("click", (info) => select(info, { fly: true }))
         world.on("dblclick", (info) => {
             if (info.type === "file") {
                 navigate({ view: "file", path: info.id })
@@ -213,6 +230,59 @@ export const overviewView = {
         this.sourceList(app, document.querySelector("#files"))
         if (!keepCamera) {
             world.frame(box, { direction: new THREE.Vector3(0, 1.3, 0.8), padding: 1.05 })
+        }
+    },
+
+    describe(app, info) {
+        if (info.type === "group") {
+            const group = info.group
+            return { title: group.id === "__other__" ? "other changes" : group.name, line: `${group.kind} · ${plural(group.files.length, "file")} · +${fmtCount(group.additions)} −${fmtCount(group.deletions)}`, inside: null }
+        }
+        return null
+    },
+
+    /** Tapping zooms in: a part fills the screen with its files labeled and its connections lit; a file zooms closer. */
+    highlight(app, info) {
+        const world = app.world
+        for (const label of this.focusLabels ?? []) {
+            label.parent?.remove(label)
+            label.element.remove()
+        }
+        this.focusLabels = []
+        const groupId = info?.type === "group" ? info.id : info?.type === "file" ? this.fileObjects?.get(info.id)?.group : null
+        for (const [id, entry] of this.groupObjects ?? []) {
+            for (const object of entry.objects) {
+                object.material.transparent = true
+                object.material.opacity = !groupId || id === groupId ? 1 : 0.18
+            }
+        }
+        this.lines?.restyle((curve, index) => {
+            const ref = this.refs[index]
+            if (!ref || !groupId) {
+                return 0.9
+            }
+            return ref.from === groupId || ref.to === groupId ? 1 : 0.06
+        })
+        if (!groupId) {
+            if (this.overviewBox) {
+                world.frame(this.overviewBox, { direction: new THREE.Vector3(0, 1.3, 0.8), padding: 1.05 })
+            }
+            return
+        }
+        const center = this.positions.get(groupId)
+        const size = this.sizes.get(groupId)
+        // file names on the focused part (the biggest changes first)
+        const files = [...this.fileObjects.values()].filter((entry) => entry.group === groupId)
+        const ranked = [...files].sort((a, b) => (b.file.additions + b.file.deletions) - (a.file.additions + a.file.deletions)).slice(0, 40)
+        for (const entry of ranked) {
+            const position = entry.building.position.clone().add(new THREE.Vector3(0, entry.building.geometry.parameters.height + 0.8, 0))
+            this.focusLabels.push(world.label(baseName(entry.file.path), position, "tree-file"))
+        }
+        if (info.type === "file") {
+            const building = this.fileObjects.get(info.id).building
+            world.frame(new THREE.Box3().setFromCenterAndSize(building.position.clone(), new THREE.Vector3(size * 0.45, 8, size * 0.45)), { direction: new THREE.Vector3(0, 1.4, 0.9) })
+        } else {
+            world.frame(new THREE.Box3().setFromCenterAndSize(center.clone().setY(4), new THREE.Vector3(size * 1.15, 10, size * 1.15)), { direction: new THREE.Vector3(0, 1.4, 0.9) })
         }
     },
 
