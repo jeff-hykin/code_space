@@ -270,11 +270,12 @@ export const overviewView = {
             floor.position.set(areaCenter.x, floorY, areaCenter.z)
             world.add(floor)
             const shell = new THREE.BoxGeometry(areaSize.x, height, areaSize.z).translate(areaCenter.x, floorY + height / 2, areaCenter.z)
-            world.add(new THREE.Mesh(shell, new THREE.MeshBasicMaterial({ color: dark ? "#83bbf4" : "#236eb4", transparent: true, opacity: 0.04, depthWrite: false, side: THREE.DoubleSide })))
-            world.add(new THREE.LineSegments(new THREE.EdgesGeometry(shell), new THREE.LineBasicMaterial({ color: dark ? "#83bbf4" : "#236eb4", transparent: true, opacity: 0.55 })))
+            // neutral grey, so the box never reads as one of the blue import lines
+            world.add(new THREE.Mesh(shell, new THREE.MeshBasicMaterial({ color: dark ? "#d7dde3" : "#52606d", transparent: true, opacity: 0.03, depthWrite: false, side: THREE.DoubleSide })))
+            world.add(new THREE.LineSegments(new THREE.EdgesGeometry(shell), new THREE.LineBasicMaterial({ color: dark ? "#d7dde3" : "#52606d", transparent: true, opacity: 0.16 })))
             if (appState.filters.printedLabels) {
                 // printed along the front edge of the folder's floor, and on its ceiling
-                const floorText = printedText(`${container.name}/`, { height: 7, maxWidth: areaSize.x * 0.5, color: dark ? "#83bbf4" : "#236eb4", weight: 800 })
+                const floorText = printedText(`${container.name}/`, { height: 7, maxWidth: areaSize.x * 0.5, color: dark ? "#aab4be" : "#52606d", weight: 800 })
                 floorText.rotation.x = -Math.PI / 2
                 floorText.position.set(area.min.x + floorText.geometry.parameters.width / 2 + 2, floorY + 0.35, area.max.z - 4.5)
                 world.add(floorText)
