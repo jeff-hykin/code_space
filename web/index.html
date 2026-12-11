@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>code_space</title>
+    <link rel="stylesheet" href="style.css">
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+            "three/examples/jsm/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+            "urdf-loader": "https://cdn.jsdelivr.net/npm/urdf-loader@0.12.6/src/URDFLoader.js",
+            "d3-force-3d": "https://cdn.jsdelivr.net/npm/d3-force-3d@3.0.5/+esm"
+        }
+    }
+    </script>
+</head>
+<body>
+    <header>
+        <div class="brand">
+            <span class="brand-mark">◈</span>
+            <div><strong>code_space</strong><small id="target-title"></small></div>
+        </div>
+        <nav id="views" aria-label="Views"></nav>
+        <div class="header-actions">
+            <label class="search"><span>⌕</span><input id="search" type="search" placeholder="Find a file or function" autocomplete="off"></label>
+            <button id="theme" title="Light / dark">◐</button>
+        </div>
+    </header>
+
+    <aside id="explorer">
+        <section>
+            <div class="section-label">CONNECTIONS</div>
+            <div id="layers"></div>
+        </section>
+        <section>
+            <div class="section-label">LAYOUT</div>
+            <div id="layouts" class="segmented"></div>
+        </section>
+        <section>
+            <div class="section-label">SIMPLIFY</div>
+            <div id="filters"></div>
+        </section>
+        <section class="grow">
+            <div class="explorer-heading"><span class="section-label">SOURCE</span><span id="file-count" class="muted"></span></div>
+            <div id="files"></div>
+        </section>
+    </aside>
+
+    <main>
+        <div class="scene-heading">
+            <nav id="breadcrumbs" aria-label="Location"></nav>
+            <div id="scene-tools"></div>
+        </div>
+        <div id="stage"></div>
+        <div id="scene-caption"><h1 id="scene-title"></h1><p id="scene-description"></p></div>
+        <div id="legend"></div>
+        <div id="loading" hidden>Loading…</div>
+        <section id="walkthrough" hidden>
+            <div class="walkthrough-heading"><span class="section-label" id="tour-label">TOUR</span><span class="muted" id="tour-note"></span></div>
+            <div class="step-content"><span id="step-number"></span><div><h2 id="step-title"></h2><p id="step-detail"></p></div></div>
+            <div class="step-controls"><button id="prev">Previous</button><button id="play">Play</button><button id="next">Next</button><div id="step-dots"></div><button id="close-tour">Close</button></div>
+        </section>
+    </main>
+
+    <aside id="inspector">
+        <div class="inspector-tabs" role="tablist">
+            <button data-tab="inspect" aria-selected="true">Inspect</button>
+            <button data-tab="simulate" aria-selected="false">Simulate</button>
+            <button data-tab="visual" aria-selected="false">Visual</button>
+            <button data-tab="discuss" aria-selected="false">Discuss</button>
+        </div>
+        <div id="tab-inspect" class="tab"></div>
+        <div id="tab-simulate" class="tab" hidden></div>
+        <div id="tab-visual" class="tab" hidden></div>
+        <div id="tab-discuss" class="tab" hidden></div>
+    </aside>
+
+    <div id="tooltip" role="tooltip" hidden></div>
+    <dialog id="source-dialog"><div class="source-heading"><div><strong id="source-title"></strong><small id="source-meta"></small></div><button data-close>Close</button></div><pre id="source-code"></pre></dialog>
+    <script type="module" src="app.js"></script>
+</body>
+</html>

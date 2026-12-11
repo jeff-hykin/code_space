@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- Custom visual for dimos/mapping/occupancy/path_resampling.py (agent-authored example).
+     Runs smooth_resample_path on a sample path at several spacings and overlays the results. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+    body { margin: 0; font: 13px system-ui, sans-serif; background: #131a22; color: #e6edf3 }
+    header { padding: 8px 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center }
+    button { background: #1d2731; color: inherit; border: 1px solid #26313d; border-radius: 6px; padding: 3px 9px; cursor: pointer }
+    button.on { border-color: #83bbf4; background: #1d3850 }
+    canvas { width: 100%; height: 360px; display: block }
+    .note { color: #93a1b0; padding: 0 10px 8px; font-size: 12px }
+</style>
+</head>
+<body>
+<header><b>Path resampling</b><span id="samples"></span></header>
+<canvas id="plot" width="900" height="720"></canvas>
+<div class="note" id="note">Grey: input path. Colored: smooth_resample_path output at spacing 0.25 / 0.5 / 1.0 m.</div>
+<script>
+const pending = new Map()
+let nextId = 1
+// ask code_space to run a function for real on sample inputs
+function simulate(request) {
+    const id = nextId++
+    parent.postMessage({ type: "code_space:simulate", id, request }, "*")
+    return new Promise((resolve) => pending.set(id, resolve))
+}
+addEventListener("message", (event) => {
+    const message = event.data
+    if (message?.type === "code_space:simulate:result" && pending.has(message.id)) {
+        pending.get(message.id)(message.result)
+        pending.delete(message.id)
+    }
+})
+
+const canvas = document.querySelector("#plot")
+const context = canvas.getContext("2d")
+const colors = { "0.25": "#3fcf7f", "0.5": "#f2bd46", "1.0": "#ff6b6b" }
+
+async function draw(sample) {
+    document.querySelectorAll("#samples button").forEach((button) => button.classList.toggle("on", button.textContent === sample))
+    document.querySelector("#note").textContent = "Running smooth_resample_path three times…"
+    const runs = await Promise.all(Object.keys(colors).map((spacing) => simulate({
+        path: "dimos/mapping/occupancy/path_resampling.py",
+        function: "smooth_resample_path",
+        inputs: { path: { sample }, goal_pose: { sample: "offset" }, spacing: { value: Number(spacing) } },
+    }).then((result) => [spacing, result])))
+    const input = runs.find(([, result]) => result.ok)?.[1].inputs?.path?.poses ?? []
+    const all = [...input, ...runs.flatMap(([, result]) => result.output?.poses ?? [])]
+    const xs = all.map((point) => point[0])
+    const ys = all.map((point) => point[1])
+    const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+    const scale = Math.min((canvas.width - 80) / Math.max(1e-6, maxX - minX), (canvas.height - 80) / Math.max(1e-6, maxY - minY))
+    const at = (point) => [40 + (point[0] - minX) * scale, canvas.height - 40 - (point[1] - minY) * scale]
+    context.clearRect(0, 0, canvas.width, canvas.height)
+    const line = (points, color, width, dots) => {
+        context.strokeStyle = color
+        context.fillStyle = color
+        context.lineWidth = width
+        context.beginPath()
+        points.forEach((point, index) => (index ? context.lineTo(...at(point)) : context.moveTo(...at(point))))
+        context.stroke()
+        if (dots) {
+            points.forEach((point) => {
+                context.beginPath()
+                context.arc(...at(point), 5, 0, Math.PI * 2)
+                context.fill()
+            })
+        }
+    }
+    line(input, "#5f6b78", 6, false)
+    const counts = []
+    for (const [spacing, result] of runs) {
+        if (result.ok && result.output?.poses) {
+            line(result.output.poses, colors[spacing], 2.5, true)
+            counts.push(`${spacing} m → ${result.output.poses.length} poses`)
+        } else {
+            counts.push(`${spacing} m → error`)
+        }
+    }
+    document.querySelector("#note").textContent = `Input ${input.length} poses. ${counts.join(" · ")}`
+}
+
+for (const sample of ["zigzag", "circle", "spiral", "line"]) {
+    const button = document.createElement("button")
+    button.textContent = sample
+    button.onclick = () => draw(sample)
+    document.querySelector("#samples").append(button)
+}
+draw("zigzag")
+</script>
+</body>
+</html>

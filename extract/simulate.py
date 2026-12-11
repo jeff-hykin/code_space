@@ -352,7 +352,7 @@ def kind_for(annotation: str | None, name: str, default: object, origins: dict[s
 
 def path_dims(annotation: str | None, name: str, doc: str) -> int:
     hint_text = f"{annotation or ''} {name} {doc}"
-    if re.search(r"N\s*[x×]\s*2\b|\(\s*N\s*,\s*2\s*\)|\b2[dD]\b|\bxy\b", hint_text):
+    if re.search(r"N\s*[x×]\s*2\b|\(\s*N\s*,\s*2\s*\)|(?<![A-Za-z0-9])2[dD](?![A-Za-z])|(?<![A-Za-z])xy(?![A-Za-z])", hint_text):
         return 2
     return 3
 
@@ -892,19 +892,24 @@ def simulate(root: FilePath, rel: str, qualname: str, choices: dict, timeout: fl
 def main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True)
-    parser.add_argument("--file", required=True, help="path relative to --root")
+    parser.add_argument("--file", default="", help="path relative to --root")
     parser.add_argument("--function", help="qualname, e.g. foo or Cls.method")
     parser.add_argument("--list", action="store_true", help="describe params and their samples")
     parser.add_argument("--scan", action="store_true", help="every function in the file (ast only, no import)")
     parser.add_argument("--inputs", default="{}", help='{"param": {"sample": "id"} | {"value": <json>}}')
     parser.add_argument("--timeout", type=float, default=20.0)
+    parser.add_argument("--preview", nargs=2, metavar=("KIND", "ID"), help="one sample as VIZ, for hover previews")
     options = parser.parse_args(argv)
 
     # keep fd 1 for our JSON: anything the target writes (even from C) goes to stderr
     json_out = os.dup(1)
     os.dup2(2, 1)
     root = FilePath(options.root).expanduser()
-    if options.scan:
+    if options.preview:
+        kind, sample_id = options.preview
+        entry = samples_for(kind).get(sample_id)
+        result = {"ok": True, "viz": to_viz(entry[1](), kind)} if entry else {"ok": False, "error": f"no sample {kind}/{sample_id}"}
+    elif options.scan:
         result = scan(root, options.file)
     elif not options.function:
         parser.error("--function is required unless --scan")

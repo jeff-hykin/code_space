@@ -1,0 +1,474 @@
+// Universe: every file as a building in its folder's district, imports as arcs, packages as planets overhead,
+// env vars and key files as satellites, robots and images standing over their folders.
+import { THREE, LineBatch, arc, instancedBoxes, css } from "../scene.js"
+import { treemap, folderTree, layered, dome } from "../layouts.js"
+import { folderColor, heat, plural, baseName, fmtBytes, hsl } from "../util.js"
+import { app as appState, select, navigate, showTooltip, startTour, LAYERS } from "../app.js"
+import { placeAssets } from "../assets.js"
+
+const LANGUAGE_COLORS = { python: "#5b8fd6", rust: "#d9864a" }
+
+export const universeView = {
+    layers: (app) => ["imports", "externals", "env", "assets"],
+    layouts: () => [["city", "City (folders)"], ["tree", "Import tree"], ["galaxy", "Galaxy"]],
+    filters: (app, route) => [route.view === "changes" ? "changedOnly" : null, "hideTests", "bigOnly", "hideStdlib", "hardcoded", "tangles", "complexity"].filter(Boolean),
+
+    async render(app, route, { keepCamera }) {
+        const world = app.world
+        const model = app.model
+        const dark = world.dark
+        const changes = route.view === "changes"
+        const layout = app.layout[route.view] ?? "city"
+
+        // which files are on stage
+        let files = model.files.filter((file) => !(app.filters.hideTests && file.isTest && !file.changed))
+        let neighborSet = new Set()
+        if (changes && app.filters.changedOnly) {
+            const changedSet = new Set(files.filter((file) => file.changed).map((file) => file.path))
+            for (const edge of model.edges) {
+                if (changedSet.has(edge.from) && !changedSet.has(edge.to)) {
+                    neighborSet.add(edge.to)
+                }
+                if (changedSet.has(edge.to) && !changedSet.has(edge.from)) {
+                    neighborSet.add(edge.from)
+                }
+            }
+            // keep neighbors readable: the most connected 60
+            const ranked = [...neighborSet].map((path) => app.filesByPath.get(path)).filter(Boolean).sort((a, b) => (b.metrics.fanIn + b.metrics.fanOut) - (a.metrics.fanIn + a.metrics.fanOut)).slice(0, 60)
+            neighborSet = new Set(ranked.map((file) => file.path))
+            files = files.filter((file) => changedSet.has(file.path) || neighborSet.has(file.path))
+        }
+        const onStage = new Set(files.map((file) => file.path))
+        const positions = new Map()
+        const scaleUp = changes && files.length < 200 ? 2.2 : 1
+
+        // building sizes
+        const maxHardcoded = Math.max(1, ...files.map((file) => file.counts.hardcoded / Math.max(50, file.lines)))
+        const buildingOf = (file, lotW, lotD) => {
+            const footprint = Math.max(0.8, Math.min(lotW, lotD) * 0.62)
+            const height = (1.5 + Math.sqrt(file.lines) * 0.55) * scaleUp
+            return { w: footprint, d: footprint, h: Math.min(height, 70) }
+        }
+        const colorOf = (file) => {
+            if (app.filters.hardcoded) {
+                return heat((file.counts.hardcoded / Math.max(50, file.lines)) / maxHardcoded)
+            }
+            if (app.filters.complexity) {
+                return heat(Math.min(1, file.metrics.maxComplexity / 30))
+            }
+            if (file.changed === "added") {
+                return css("--added")
+            }
+            if (file.changed === "modified" || file.changed === "renamed") {
+                return css("--modified")
+            }
+            if (file.changed === "deleted") {
+                return css("--deleted")
+            }
+            if (changes && neighborSet.has(file.path)) {
+                return dark ? "#4a5664" : "#b8c2cc"
+            }
+            if (file.isTest) {
+                return dark ? "#3c4652" : "#c5ccd4"
+            }
+            const base = new THREE.Color(folderColor(file.folder, dark, file.isUtil ? 0.12 : 0.38))
+            return `#${base.getHexString()}`
+        }
+
+        const buildings = []
+        const districts = []
+        if (layout === "city") {
+            const tree = folderTree(files.map((file) => ({ id: file.path, file, weight: Math.sqrt(file.lines) + 6 })), (item) => item.id)
+            const total = tree.items.length + files.length
+            const side = Math.sqrt(files.reduce((sum, file) => sum + Math.sqrt(file.lines) + 6, 0)) * 3.4 * scaleUp
+            const rects = treemap(tree, side, side, { padding: Math.max(1, side / 400), header: Math.max(2, side / 160) })
+            for (const [key, rect] of rects) {
+                if (rect.item) {
+                    const file = rect.item.file
+                    const size = buildingOf(file, rect.w, rect.d)
+                    const x = rect.x + rect.w / 2
+                    const z = rect.z + rect.d / 2
+                    const level = rects.get(folderKey(file.folder, rects))?.level ?? 1
+                    buildings.push({ ...size, x, z, y: level * 0.5, file, id: file.path, type: "file" })
+                } else if (rect.level > 0) {
+                    districts.push(rect)
+                }
+            }
+        } else if (layout === "tree") {
+            const paths = files.map((file) => file.path)
+            const edges = model.edges.filter((edge) => onStage.has(edge.from) && onStage.has(edge.to) && !edge.typeOnly)
+            const layers = layered(paths, edges, { maxPerLayer: 80 })
+            const gap = 9 * scaleUp
+            for (const file of files) {
+                const place = layers.get(file.path)
+                const perRow = Math.min(place.count, 80)
+                const x = ((place.index % 80) - perRow / 2) * gap
+                const z = place.layer * gap * 3.2 + place.row * gap
+                buildings.push({ ...buildingOf(file, gap, gap), x, z, y: 0, file, id: file.path, type: "file" })
+            }
+        } else {
+            // galaxy: folders as clusters on a spiral, files in phyllotaxis discs
+            const groups = new Map()
+            for (const file of files) {
+                const key = file.folder.split("/").slice(0, 3).join("/")
+                if (!groups.has(key)) {
+                    groups.set(key, [])
+                }
+                groups.get(key).push(file)
+            }
+            const sorted = [...groups.entries()].sort((a, b) => b[1].length - a[1].length)
+            let angle = 0
+            let radius = 0
+            sorted.forEach(([key, members], index) => {
+                const discRadius = Math.sqrt(members.length) * 5
+                radius += index === 0 ? 0 : discRadius * 0.9 + 6
+                angle += index === 0 ? 0 : (discRadius * 2.2 + 10) / Math.max(radius, 1)
+                const cx = Math.cos(angle) * radius
+                const cz = Math.sin(angle) * radius
+                members.forEach((file, memberIndex) => {
+                    const r = Math.sqrt(memberIndex + 0.5) * 4.6
+                    const theta = memberIndex * 2.39996
+                    buildings.push({ ...buildingOf(file, 4, 4), x: cx + Math.cos(theta) * r, z: cz + Math.sin(theta) * r, y: 0, file, id: file.path, type: "file" })
+                })
+                districts.push({ x: cx - discRadius, z: cz - discRadius, w: discRadius * 2, d: discRadius * 2, level: 1, node: { path: key, name: key }, round: true })
+            })
+        }
+        for (const building of buildings) {
+            positions.set(building.id, new THREE.Vector3(building.x, building.y + building.h, building.z))
+        }
+
+        // districts (folder slabs), tinted by tangle when asked
+        const folderInfo = new Map(model.folders.map((folder) => [folder.id, folder]))
+        const slabItems = districts.map((rect) => {
+            const info = folderInfo.get(rect.node.path)
+            return { x: rect.x + rect.w / 2, z: rect.z + rect.d / 2, w: rect.w, d: rect.d, h: 0.5, y: (rect.level - 1) * 0.5, id: rect.node.path, type: "folder", rect, info }
+        })
+        const slabColor = (item) => {
+            if (app.filters.tangles) {
+                const tangle = aggregateTangle(item.id, model.folders)
+                return heat(tangle)
+            }
+            const base = new THREE.Color(dark ? "#1b2530" : "#dfe6ec")
+            return `#${base.offsetHSL(0, 0, (item.rect.level - 1) * (dark ? 0.025 : -0.03)).getHexString()}`
+        }
+        const slabs = instancedBoxes(slabItems, { colorOf: slabColor })
+        world.add(world.pickable(slabs, { items: slabItems }))
+
+        const buildingMesh = instancedBoxes(buildings, { colorOf: (item) => colorOf(item.file) })
+        world.add(world.pickable(buildingMesh, { items: buildings }))
+        const byId = new Map(buildings.map((building) => [building.id, building]))
+
+        // outlines and markers for important buildings
+        const cycleRing = new THREE.TorusGeometry(1, 0.12, 6, 24).rotateX(Math.PI / 2)
+        const ringMaterial = new THREE.MeshBasicMaterial({ color: css("--danger") })
+        for (const building of buildings) {
+            if (building.file.cycle !== null && building.file.cycle !== undefined) {
+                const ring = new THREE.Mesh(cycleRing, ringMaterial)
+                ring.position.set(building.x, building.y + building.h + 0.4, building.z)
+                ring.scale.setScalar(building.w * 0.75)
+                world.add(ring)
+            }
+        }
+
+        // labels: folders (largest first) and changed / big files
+        const folderLabels = [...slabItems].sort((a, b) => b.w * b.d - a.w * a.d).slice(0, changes ? 30 : 45)
+        for (const item of folderLabels) {
+            const name = item.rect.node.name || item.id
+            world.label(name.length > 34 ? `…${name.slice(-32)}` : name, new THREE.Vector3(item.rect.x + item.w / 2, item.y + 1.2, item.rect.z + Math.min(item.d * 0.12, 6)), item.rect.level === 1 ? "folder big" : "folder")
+        }
+        const fileLabels = buildings.filter((building) => building.file.changed || (!changes && building.file.metrics.fanIn > 25)).slice(0, 70)
+        for (const building of fileLabels) {
+            world.label(baseName(building.id), new THREE.Vector3(building.x, building.y + building.h + 2, building.z))
+        }
+
+        // import arcs
+        const importLines = new LineBatch()
+        const edgeRefs = []
+        if (app.layers.imports) {
+            for (const edge of model.edges) {
+                if (!onStage.has(edge.from) || !onStage.has(edge.to)) {
+                    continue
+                }
+                const target = app.filesByPath.get(edge.to)
+                if (app.filters.bigOnly && !(target?.isBig || edge.inCycle)) {
+                    continue
+                }
+                const from = positions.get(edge.from)
+                const to = positions.get(edge.to)
+                const isBack = edge.back || edge.inCycle
+                const touchesChange = app.filesByPath.get(edge.from)?.changed || target?.changed
+                const color = isBack ? css("--danger") : touchesChange && changes ? css("--accent") : (dark ? "#6f8fb3" : "#5d7ea3")
+                const baseAlpha = isBack ? 0.75 : changes ? (touchesChange ? 0.8 : 0.25) : edge.typeOnly ? 0.06 : 0.14
+                const lift = layout === "tree" ? (isBack ? 0.6 : 0.12) : 0.32
+                const index = importLines.add(arc(from, to, lift, 20), color, baseAlpha)
+                edgeRefs[index] = { edge, baseAlpha }
+            }
+            world.batch(importLines)
+        }
+
+        // planets: external packages over the city, sized by installed size
+        const box = new THREE.Box3()
+        for (const building of buildings) {
+            box.expandByPoint(new THREE.Vector3(building.x - building.w, 0, building.z - building.d))
+            box.expandByPoint(new THREE.Vector3(building.x + building.w, building.h, building.z + building.d))
+        }
+        const span = Math.max(40, box.getSize(new THREE.Vector3()).length() * 0.5)
+        const planetRefs = []
+        const planetPositions = new Map()
+        if (app.layers.externals) {
+            const usedExternals = new Map()
+            for (const edge of model.externalEdges) {
+                if (onStage.has(edge.from)) {
+                    usedExternals.set(edge.to, (usedExternals.get(edge.to) ?? 0) + 1)
+                }
+            }
+            const planets = model.externals.filter((external) => usedExternals.has(external.id) && !(app.filters.hideStdlib && external.stdlib))
+                .sort((a, b) => planetSize(b) - planetSize(a)).slice(0, changes ? 40 : 90)
+            const center = box.getCenter(new THREE.Vector3())
+            const spots = dome(planets.length, span * 1.05, span * 0.75)
+            const sphere = new THREE.SphereGeometry(1, 28, 18)
+            planets.forEach((external, index) => {
+                const radius = planetRadius(external, span)
+                const material = new THREE.MeshStandardMaterial({ color: planetColor(external, dark), roughness: 0.55, metalness: 0.1, emissive: planetColor(external, dark), emissiveIntensity: dark ? 0.18 : 0.05 })
+                const mesh = new THREE.Mesh(sphere, material)
+                const spot = spots[index]
+                mesh.position.set(center.x + spot.x, spot.y, center.z + spot.z)
+                mesh.scale.setScalar(radius)
+                world.add(world.pickable(mesh, { type: "external", id: external.id, external, importers: usedExternals.get(external.id) }))
+                planetPositions.set(external.id, mesh.position.clone())
+                if (index < (changes ? 25 : 30)) {
+                    world.label(external.name, mesh.position.clone().add(new THREE.Vector3(0, radius + 2, 0)), "planet")
+                }
+                if (external.importers > 40 && !external.stdlib) {
+                    // a ring marks packages used all over the codebase
+                    const ring = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.6, radius * 0.06, 6, 48).rotateX(Math.PI / 2.4), new THREE.MeshBasicMaterial({ color: planetColor(external, dark), transparent: true, opacity: 0.6 }))
+                    ring.position.copy(mesh.position)
+                    world.add(ring)
+                }
+            })
+            // planet links only for changed files (otherwise they appear on hover)
+            const planetLines = new LineBatch()
+            for (const edge of model.externalEdges) {
+                if (!planetPositions.has(edge.to) || !onStage.has(edge.from)) {
+                    continue
+                }
+                const file = app.filesByPath.get(edge.from)
+                const alpha = changes && file?.changed ? 0.35 : 0
+                const index = planetLines.add([positions.get(edge.from), planetPositions.get(edge.to)], "#c9b37e", alpha)
+                planetRefs[index] = { edge, baseAlpha: alpha }
+            }
+            world.batch(planetLines, false)
+            app.planetLines = planetLines
+            app.planetRefs = planetRefs
+        }
+
+        // env vars + key files: satellites in a ring around the city
+        const satelliteLines = new LineBatch()
+        const satelliteRefs = []
+        if (app.layers.env) {
+            const center = box.getCenter(new THREE.Vector3())
+            const reads = [...model.env.map((env) => ({ ...env, type: "env" })), ...model.keyFiles.map((keyFile) => ({ ...keyFile, name: keyFile.path, type: "keyfile" }))]
+                .map((item) => ({ ...item, readers: item.readers.filter((reader) => onStage.has(reader.file)) }))
+                .filter((item) => item.readers.length)
+            const ringRadius = span * 0.82
+            const diamond = new THREE.OctahedronGeometry(1)
+            reads.forEach((item, index) => {
+                const angle = (index / Math.max(reads.length, 1)) * Math.PI * 2
+                const position = new THREE.Vector3(center.x + Math.cos(angle) * ringRadius, span * 0.18, center.z + Math.sin(angle) * ringRadius)
+                const color = item.type === "env" ? css("--env") : css("--keyfile")
+                const mesh = new THREE.Mesh(item.type === "env" ? diamond : new THREE.BoxGeometry(1.2, 1.6, 0.3), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35 }))
+                mesh.position.copy(position)
+                mesh.scale.setScalar(Math.max(1.4, span / 90))
+                world.add(world.pickable(mesh, { type: item.type, id: item.id, item }))
+                if (reads.length < 60 || item.readers.length > 2) {
+                    world.label(item.name.length > 28 ? `…${item.name.slice(-26)}` : item.name, position.clone().add(new THREE.Vector3(0, mesh.scale.x * 1.8, 0)), "planet")
+                }
+                for (const reader of item.readers) {
+                    const from = positions.get(reader.file)
+                    if (from) {
+                        const lineIndex = satelliteLines.add(arc(from, position, 0.15, 14), color, changes ? 0.5 : 0.22)
+                        satelliteRefs[lineIndex] = { file: reader.file, item: item.id, baseAlpha: changes ? 0.5 : 0.22 }
+                    }
+                }
+            })
+            world.batch(satelliteLines)
+        }
+
+        if (app.layers.assets) {
+            placeAssets(world, model.assets.filter((asset) => !asset.lfsPointer), districts, { dark, onStage, changes })
+        }
+
+        // highlighting: hover or select a file → its edges bright, the rest fade
+        const focusOn = (id) => {
+            importLines.restyle((curve, index) => {
+                const ref = edgeRefs[index]
+                if (!ref) {
+                    return 0
+                }
+                if (!id) {
+                    return ref.baseAlpha
+                }
+                return ref.edge.from === id || ref.edge.to === id ? 0.95 : ref.baseAlpha * 0.25
+            })
+            app.planetLines?.restyle((curve, index) => {
+                const ref = app.planetRefs[index]
+                if (!ref) {
+                    return 0
+                }
+                if (!id) {
+                    return ref.baseAlpha
+                }
+                return ref.edge.from === id || ref.edge.to === id ? 0.8 : 0
+            })
+            satelliteLines.restyle((curve, index) => {
+                const ref = satelliteRefs[index]
+                if (!ref) {
+                    return 0
+                }
+                if (!id) {
+                    return ref.baseAlpha
+                }
+                return ref.file === id || ref.item === id ? 0.95 : ref.baseAlpha * 0.2
+            })
+        }
+        this.focusOn = focusOn
+        this.byId = byId
+        this.slabItems = slabItems
+        this.planetPositions = planetPositions
+
+        world.on("hover", (info, event) => {
+            if (!info) {
+                showTooltip(null)
+                focusOn(appState.selection?.id ?? null)
+                return
+            }
+            if (info.type === "file") {
+                const file = info.file
+                showTooltip(event, file.path, `${file.lines} lines · imported by ${file.metrics.fanIn} · imports ${file.metrics.fanOut}${file.cycle !== null ? " · in an import cycle" : ""}${file.changed ? ` · ${file.changed}` : ""}`)
+                focusOn(file.path)
+            } else if (info.type === "folder") {
+                showTooltip(event, `${info.id}/`, info.info ? `${plural(info.info.files, "file")} · ${info.info.lines} lines${info.info.cycles ? ` · ${plural(info.info.cycles, "cycle")}` : ""}` : "")
+            } else if (info.type === "external") {
+                showTooltip(event, info.external.name, `${info.external.stdlib ? "standard library" : fmtBytes(info.external.bytes)} · used by ${plural(info.importers, "file")}`)
+                focusOn(info.id)
+            } else if (info.type === "env" || info.type === "keyfile") {
+                showTooltip(event, info.item.name, `${info.type === "env" ? "environment variable" : "file read"} · ${plural(info.item.readers.length, "reader")}`)
+                focusOn(info.id)
+            } else if (info.type === "asset") {
+                showTooltip(event, info.asset.path, info.asset.kind === "urdf" ? `robot ${info.asset.robot ?? ""} · ${info.asset.links} links` : `${info.asset.kind} · ${fmtBytes(info.asset.bytes)}`)
+            }
+        })
+        world.on("click", (info) => select(info))
+        world.on("dblclick", (info) => {
+            if (info.type === "file") {
+                navigate({ view: "file", path: info.id })
+            } else if (info.type === "folder") {
+                world.frame(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(info.x, 0, info.z), new THREE.Vector3(info.w, 10, info.d)))
+            }
+        })
+
+        // caption + legend
+        const target = model.target
+        if (changes) {
+            const changedFiles = model.files.filter((file) => file.changed)
+            document.querySelector("#scene-title").textContent = target.title
+            document.querySelector("#scene-description").textContent = `${plural(changedFiles.length, "changed file")} (colored) and the files they import or are imported by (grey). Arcs are imports; red arcs close an import cycle.`
+        } else {
+            document.querySelector("#scene-title").textContent = `${app.model.repoName}: ${plural(files.length, "file")}`
+            document.querySelector("#scene-description").textContent = layout === "city" ? "Each block is a folder, each building a file (height = lines). Arcs are imports, planets are packages." : layout === "tree" ? "Files ordered by import depth: entry points in front, foundations at the back. Red arcs point backwards (cycles)." : "Folders as clusters. Arcs are imports."
+        }
+        legend([
+            ...(changes ? [["--added", "added"], ["--modified", "modified"], ["--deleted", "deleted"]] : []),
+            ["--danger", "import cycle (ring / red arc)"],
+            ["#c9b37e", "package planet (size = installed size)"],
+            ["--env", "env var"], ["--keyfile", "file read by literal path"],
+        ])
+
+        if (!keepCamera) {
+            if (changes) {
+                world.frame(box, { direction: new THREE.Vector3(0.15, 1.05, 1), padding: 1.05 })
+            } else {
+                world.frame(box, { direction: new THREE.Vector3(0.25, 1.1, 1), padding: layout === "city" ? 0.95 : 1.1 })
+            }
+        }
+        if (changes && !appState.tourStarted && model.files.some((file) => file.changed)) {
+            appState.tourStarted = true
+            startChangeTour(app)
+        }
+    },
+
+    highlight(app, info, { fly }) {
+        this.focusOn?.(info?.id ?? null)
+        if (fly && info?.type === "file") {
+            const building = this.byId?.get(info.id)
+            if (building) {
+                app.world.frame(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(building.x, building.h / 2, building.z), new THREE.Vector3(60, building.h + 10, 60)), { direction: new THREE.Vector3(0.3, 0.9, 1) })
+            }
+        }
+    },
+}
+
+function folderKey(folder, rects) {
+    let key = folder
+    while (key && !rects.has(key)) {
+        key = key.includes("/") ? key.slice(0, key.lastIndexOf("/")) : ""
+    }
+    return key
+}
+
+function aggregateTangle(path, folders) {
+    const inside = folders.filter((folder) => folder.id === path || folder.id.startsWith(`${path}/`))
+    if (!inside.length) {
+        return 0
+    }
+    const files = inside.reduce((sum, folder) => sum + folder.files, 0)
+    return inside.reduce((sum, folder) => sum + folder.tangle * folder.files, 0) / Math.max(1, files)
+}
+
+const planetSize = (external) => external.bytes ?? (external.importers * 2e5)
+function planetRadius(external, span) {
+    const bytes = external.bytes ?? (external.stdlib ? 4e5 : 1.5e6)
+    return Math.max(span * 0.006, Math.min(span * 0.07, Math.cbrt(bytes) * span * 0.00009))
+}
+function planetColor(external, dark) {
+    if (external.stdlib) {
+        return dark ? "#5f6b78" : "#9aa5b1"
+    }
+    if (external.ecosystem === "rust") {
+        return dark ? "#d9864a" : "#b8662c"
+    }
+    if (external.ecosystem === "nix") {
+        return "#7e9fd6"
+    }
+    return hsl(((external.name.charCodeAt(0) * 37) % 360) / 360, 0.35, dark ? 0.6 : 0.5)
+}
+
+export function legend(entries) {
+    const element = document.querySelector("#legend")
+    element.replaceChildren(...entries.map(([color, label]) => {
+        const row = document.createElement("div")
+        const swatch = document.createElement("i")
+        swatch.style.background = color.startsWith("--") ? css(color) : color
+        row.append(swatch, label)
+        return row
+    }))
+}
+
+/** Walk the changed files in dependency order (what they build on first). */
+function startChangeTour(app) {
+    const changed = app.model.files.filter((file) => file.changed && file.changed !== "deleted")
+    const paths = changed.map((file) => file.path)
+    const edges = app.model.edges.filter((edge) => paths.includes(edge.from) && paths.includes(edge.to))
+    const layers = layered(paths, edges.map((edge) => ({ ...edge, from: edge.to, to: edge.from })))
+    const ordered = [...changed].sort((a, b) => (layers.get(a.path)?.layer ?? 0) - (layers.get(b.path)?.layer ?? 0) || b.lines - a.lines)
+    const steps = ordered.slice(0, 30).map((file) => {
+        const importsChanged = app.model.edges.filter((edge) => edge.from === file.path && paths.includes(edge.to)).length
+        const usedByChanged = app.model.edges.filter((edge) => edge.to === file.path && paths.includes(edge.from)).length
+        return {
+            title: file.path,
+            detail: `${file.changed} · ${file.lines} lines${importsChanged ? ` · builds on ${plural(importsChanged, "other changed file")}` : ""}${usedByChanged ? ` · used by ${usedByChanged} changed` : ""}`,
+            select: { type: "file", id: file.path, file },
+        }
+    })
+    startTour("CHANGE TOUR", "Changed files, foundations first", steps)
+}

@@ -222,6 +222,8 @@ class FileVisitor:
                 default_nodes.update(id(n) for n in ast.walk(default))
         const_nodes = set()
         for statement in statements:
+            if scope == "" and isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
             nodes = list(self.walk_own(statement)) + [statement]
             for node in nodes:
                 if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(getattr(node, "targets", [getattr(node, "target", None)])[0], ast.Name):
