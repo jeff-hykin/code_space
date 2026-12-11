@@ -60,7 +60,7 @@ header { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; pad
 #files .file.added { color: var(--added) } #files .file.modified, #files .file.renamed { color: var(--modified) } #files .file.deleted { color: var(--deleted); text-decoration: line-through }
 
 main { grid-column: 2; grid-row: 2; position: relative; min-width: 0; overflow: hidden; isolation: isolate }
-#stage { position: absolute; inset: 0 }
+#stage { position: absolute; inset: 0; z-index: 0 }
 #stage canvas { display: block; outline: none }
 .scene-heading { position: absolute; top: 12px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: flex-start; z-index: 4; pointer-events: none }
 .scene-heading > * { pointer-events: auto }

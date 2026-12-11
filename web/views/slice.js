@@ -277,7 +277,10 @@ function placeNodes(pinned, ghosts, edges, layout) {
         return positions
     }
     if (layout === "groups") {
-        const keyOf = (id) => groupsOf(id)[0]?.name ?? id.split("::")[0].split("/").slice(0, -1).join("/")
+        const ghostLinks = new Map(ghosts.map((ghost) => [ghost.id, ghost.links[0]?.pinned]))
+        const ownKey = (id) => groupsOf(id)[0]?.name ?? id.split("::")[0].split("/").slice(0, -1).join("/")
+        // a neighbor sits with the cluster of the pinned item it hangs off
+        const keyOf = (id) => (ghostLinks.has(id) ? ownKey(ghostLinks.get(id)) : ownKey(id))
         const clusters = new Map()
         for (const id of ids) {
             const key = keyOf(id)

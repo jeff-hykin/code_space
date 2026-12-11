@@ -352,7 +352,7 @@ export const fileView = {
         })
 
         document.querySelector("#scene-title").textContent = baseName(path)
-        document.querySelector("#scene-description").textContent = `${plural(callables.length, "function")} in ${plural(containers.length, "class", "es")}. Height = lines, rings = loops, color = complexity${node?.changed ? " (changed ones highlighted)" : ""}. Gates lead to other files.`
+        document.querySelector("#scene-description").textContent = `${plural(callables.length, "function")} in ${`${containers.length} ${containers.length === 1 ? "class" : "classes"}`}. Height = lines, rings = loops, color = complexity${node?.changed ? " (changed ones highlighted)" : ""}. Gates lead to other files.`
         legend([
             ["#e8ad76", "call inside the file"], ["--danger", "recursion (back edge)"], ["#c9b37e", "call out to another file"], ["#83bbf4", "called from another file"],
             ["#50ce68", "loop ring"], ["--const", "constant"], ["--env", "env var"], ["--keyfile", "file by literal path"],
