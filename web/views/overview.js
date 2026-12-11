@@ -5,6 +5,25 @@ import { layered } from "../layouts.js"
 import { h, fill, api, plural, baseName, folderColor, topicColor } from "../util.js"
 import { select, navigate, showTooltip, openDiff, app as appState } from "../app.js"
 import { legend } from "./universe.js"
+import { piece, CATEGORY_LABELS } from "../shapes.js"
+
+/** A slab with softly rounded corners: material 0 = top, 1 = sides. */
+function roundedSlab(width, height, radius) {
+    const shape = new THREE.Shape()
+    const half = width / 2
+    shape.moveTo(-half + radius, -half)
+    shape.lineTo(half - radius, -half)
+    shape.quadraticCurveTo(half, -half, half, -half + radius)
+    shape.lineTo(half, half - radius)
+    shape.quadraticCurveTo(half, half, half - radius, half)
+    shape.lineTo(-half + radius, half)
+    shape.quadraticCurveTo(-half, half, -half, half - radius)
+    shape.lineTo(-half, -half + radius)
+    shape.quadraticCurveTo(-half, -half, -half + radius, -half)
+    const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: true, bevelThickness: 0.12, bevelSize: 0.12, bevelSegments: 2 })
+    geometry.rotateX(-Math.PI / 2)
+    return geometry
+}
 
 const fmtCount = (value) => (value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value))
 
@@ -141,32 +160,47 @@ export const overviewView = {
             const center = positions.get(group.id)
             const size = sizes.get(group.id)
             const isOther = group.id === "__other__"
-            const color = isOther ? (dark ? "#2b3440" : "#d5dbe1") : (dark ? "#24364a" : "#d4e3f1")
-            const platform = new THREE.Mesh(new THREE.BoxGeometry(size, 1.2, size).translate(0, 0.6, 0), new THREE.MeshStandardMaterial({ color, roughness: 0.8 }))
-            platform.position.copy(center)
-            world.add(world.pickable(platform, { type: "group", id: group.id, group }))
-            this.groupObjects.set(group.id, { group, objects: [platform] })
-            const edgeLines = new THREE.LineSegments(new THREE.EdgesGeometry(platform.geometry), new THREE.LineBasicMaterial({ color: dark ? "#c2d8e5" : "#587389", transparent: true, opacity: 0.5 }))
-            edgeLines.position.copy(center)
-            world.add(edgeLines)
-            // changed files: a grid of small buildings (green added, yellow modified, red deleted)
+            // code-space look: a thick slab with dark sides, a glass room on it, small solid pieces inside
+            const slabHeight = 1.6
+            const roomHeight = Math.min(size * 0.55, 6 + Math.sqrt(group.files.length) * 1.4)
+            const slab = new THREE.Mesh(roundedSlab(size, slabHeight, size * 0.06), [
+                new THREE.MeshStandardMaterial({ color: dark ? "#2c3a48" : "#e4ebf1", roughness: 0.85 }),
+                new THREE.MeshStandardMaterial({ color: dark ? "#151c24" : "#7d8d9b", roughness: 0.9 }),
+            ])
+            slab.position.copy(center)
+            world.add(world.pickable(slab, { type: "group", id: group.id, group }))
+            const glass = new THREE.Mesh(new THREE.BoxGeometry(size * 0.86, roomHeight, size * 0.86).translate(0, slabHeight + roomHeight / 2, 0), new THREE.MeshPhysicalMaterial({
+                color: isOther ? (dark ? "#9aa5b1" : "#cfd6dc") : (dark ? "#a9c7e6" : "#dbe8f4"), transparent: true, opacity: dark ? 0.12 : 0.28,
+                roughness: 0.15, metalness: 0, clearcoat: 1, depthWrite: false, side: THREE.DoubleSide,
+            }))
+            glass.position.copy(center)
+            world.add(world.pickable(glass, { type: "group", id: group.id, group }))
+            const rim = new THREE.LineSegments(new THREE.EdgesGeometry(glass.geometry), new THREE.LineBasicMaterial({ color: dark ? "#c2d8e5" : "#8aa0b2", transparent: true, opacity: dark ? 0.55 : 0.8 }))
+            rim.position.copy(center)
+            world.add(rim)
+            this.groupObjects.set(group.id, { group, objects: [glass] })
+            // changed files: solid pieces inside the room (green added, amber modified, red deleted), height = lines changed
             const files = group.files.slice(0, 120)
             const columns = Math.ceil(Math.sqrt(files.length))
-            const cell = (size * 0.8) / Math.max(columns, 1)
-            files.forEach((file, index) => {
+            const cell = (size * 0.74) / Math.max(columns, 1)
+            // sort so similar shapes sit together: complex towers at the back, tests at the front
+            const order = ["module", "complex", "simple", "utils", "constants", "config", "other", "test"]
+            const sortedFiles = [...files].sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category))
+            sortedFiles.forEach((file, index) => {
                 const column = index % columns
                 const row = Math.floor(index / columns)
-                const height = 1 + Math.sqrt(file.additions + file.deletions + 1) * 0.35
+                const height = Math.min(roomHeight * 0.85, 0.8 + Math.sqrt(file.additions + file.deletions + 1) * 0.3)
                 const color = file.status === "added" ? css("--added") : file.status === "deleted" ? css("--deleted") : css("--modified")
-                const building = new THREE.Mesh(new THREE.BoxGeometry(cell * 0.7, height, cell * 0.7).translate(0, height / 2, 0), new THREE.MeshStandardMaterial({ color, roughness: 0.6 }))
-                building.position.set(center.x - size * 0.4 + cell * (column + 0.5), 1.2, center.z - size * 0.4 + cell * (row + 0.5))
-                world.add(world.pickable(building, { type: "file", id: file.path, group: group.id }))
-                this.groupObjects.get(group.id).objects.push(building)
-                this.fileObjects.set(file.path, { building, group: group.id, file })
+                const isModule = file.category === "module"
+                const shape = piece(file.category ?? "other", { size: cell * (isModule ? 1.1 : 0.85), height: isModule ? Math.max(height, cell * 0.9) : height, color, dark, inputs: file.inputs, outputs: file.outputs })
+                shape.position.set(center.x - size * 0.37 + cell * (column + 0.5), slabHeight, center.z - size * 0.37 + cell * (row + 0.5))
+                world.add(world.pickable(shape, { type: "file", id: file.path, group: group.id }))
+                this.groupObjects.get(group.id).objects.push(shape)
+                this.fileObjects.set(file.path, { building: shape, group: group.id, file, height })
             })
             const title = isOther ? `other changes (${group.folders.length} folders)` : group.name
             const subtitle = `${group.kind} · ${plural(group.files.length, "file")} · <span style="color:var(--added)">+${fmtCount(group.additions)}</span> <span style="color:var(--deleted)">−${fmtCount(group.deletions)}</span>`
-            world.label(`<div class="group-title">${title}</div><div class="group-sub">${subtitle}</div>`, center.clone().add(new THREE.Vector3(0, 9 + size * 0.15, -size / 2)), "group-label", true)
+            world.label(`<div class="group-pill"><div class="group-title">${title}</div><div class="group-sub">${subtitle}</div></div>`, center.clone().add(new THREE.Vector3(0, 2, size * 0.5 + 1)), "group-label", true)
             box.expandByPoint(center.clone().add(new THREE.Vector3(-size / 2, 0, -size / 2))).expandByPoint(center.clone().add(new THREE.Vector3(size / 2, 20, size / 2)))
         }
         // unchanged code the change leans on most: small grey blocks
@@ -183,6 +217,7 @@ export const overviewView = {
         const lines = new LineBatch()
         const refs = []
         const edgePoint = (id, toward) => {
+            // arcs leave from the slab edge
             const center = positions.get(id)
             const size = sizes.get(id)
             const direction = toward.clone().sub(center).setY(0).normalize()
@@ -226,6 +261,11 @@ export const overviewView = {
             direction.labelAt = curve.getPoint(0.5).add(side.clone().normalize().multiplyScalar(reverse ? 6 : 0)).add(new THREE.Vector3(0, 2, 0))
         }
         world.batch(lines)
+        // a faint grid floor under everything, like code-space
+        const extent = box.getSize(new THREE.Vector3()).length() * 1.4
+        const grid = new THREE.GridHelper(extent, Math.round(extent / 6), dark ? 0x1f2a35 : 0xd3dbe2, dark ? 0x161e27 : 0xe3e9ee)
+        grid.position.set(box.getCenter(new THREE.Vector3()).x, -0.05, box.getCenter(new THREE.Vector3()).z)
+        world.add(grid)
         this.lines = lines
         this.refs = refs
         this.overviewBox = box.clone()
@@ -253,7 +293,8 @@ export const overviewView = {
         const total = groups.reduce((sum, group) => sum + group.files.length, 0)
         document.querySelector("#scene-title").textContent = data.title
         document.querySelector("#scene-description").textContent = `${plural(total, "changed file")} in ${plural(groups.length, "part")}, placed by how much they talk to each other. Green moving arcs carry streams, blue arcs are imports. Tap a part to see what each arc carries.`
-        legend([["--added", "added file"], ["--modified", "modified file"], ["#7aa7d9", "imports between parts"], ["#50ce68", "streams (topics) between parts"]])
+        legend([["--added", "added file"], ["--modified", "modified file"], ["#7aa7d9", "imports between parts"], ["#50ce68", "streams between parts"]])
+        document.querySelector("#legend").insertAdjacentHTML("beforeend", `<div style="margin-top:4px;color:var(--muted)">machine with dishes/masts = module · tower = complex class · crate = simple class · tray = util functions · tank = constants · dome = tests · prism = config</div>`)
         this.sourceList(app, document.querySelector("#files"))
         if (!keepCamera) {
             world.frame(box, { direction: new THREE.Vector3(0, 1.3, 0.8), padding: 1.05 })
@@ -279,8 +320,14 @@ export const overviewView = {
         const groupId = info?.type === "group" ? info.id : info?.type === "file" ? this.fileObjects?.get(info.id)?.group : null
         for (const [id, entry] of this.groupObjects ?? []) {
             for (const object of entry.objects) {
-                object.material.transparent = true
-                object.material.opacity = !groupId || id === groupId ? 1 : 0.18
+                const value = !groupId || id === groupId ? 1 : 0.18
+                if (object.userData.setOpacity) {
+                    object.userData.setOpacity(value)
+                } else {
+                    object.userData.baseOpacity ??= object.material.opacity
+                    object.material.transparent = true
+                    object.material.opacity = object.userData.baseOpacity * value
+                }
             }
         }
 
@@ -309,7 +356,7 @@ export const overviewView = {
         const files = [...this.fileObjects.values()].filter((entry) => entry.group === groupId)
         const ranked = [...files].sort((a, b) => (b.file.additions + b.file.deletions) - (a.file.additions + a.file.deletions)).slice(0, 40)
         for (const entry of ranked) {
-            const position = entry.building.position.clone().add(new THREE.Vector3(0, entry.building.geometry.parameters.height + 0.8, 0))
+            const position = entry.building.position.clone().add(new THREE.Vector3(0, (entry.height ?? 1) + 1.4, 0))
             this.focusLabels.push(world.label(baseName(entry.file.path), position, "tree-file"))
         }
         if (info.type === "file") {

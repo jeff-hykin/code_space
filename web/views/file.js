@@ -5,6 +5,7 @@ import { layered } from "../layouts.js"
 import { heat, baseName, plural, touches, folderColor } from "../util.js"
 import { fileDetail, select, navigate, showTooltip, app as appState } from "../app.js"
 import { legend } from "./universe.js"
+import { piece, room, CATEGORY_LABELS } from "../shapes.js"
 import { stronglyConnectedLocal } from "./calltree.js"
 
 const CALLABLE = new Set(["function", "method"])
@@ -210,25 +211,58 @@ export const fileView = {
         const gateMeshes = new Map()
         const outGates = [...gates.values()].filter((gate) => gate.side === "out").slice(0, 40)
         const inGates = [...gates.values()].filter((gate) => gate.side === "in").slice(0, 30)
-        const placeGates = (list, side) => {
-            list.forEach((gate, index) => {
-                const t = list.length === 1 ? 0.5 : index / (list.length - 1)
-                const position = side === "out"
-                    ? new THREE.Vector3(bounds.min.x + t * size.x, layout === "calltree" ? bounds.min.y - 10 : 0, bounds.min.z - 22)
-                    : new THREE.Vector3(bounds.min.x - 22, layout === "calltree" ? bounds.max.y + 10 : 0, bounds.min.z + t * size.z)
-                const color = folderColor(gate.path, dark)
-                const arch = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.45, 8, 16, Math.PI), new THREE.MeshStandardMaterial({ color }))
-                arch.position.copy(position)
-                if (side === "in") {
-                    arch.rotation.y = Math.PI / 2
+        // short unique names: add parent folders only when two files share a name (vis.py → m20/vis.py)
+        const shortNames = (paths) => {
+            const names = new Map()
+            for (const gatePath of paths) {
+                let depth = 1
+                const parts = gatePath.split("/")
+                while (depth < parts.length && paths.some((other) => other !== gatePath && other.split("/").slice(-depth).join("/") === parts.slice(-depth).join("/"))) {
+                    depth += 1
                 }
-                world.add(world.pickable(arch, { type: "file", id: gate.path, gate: true }))
-                world.label(baseName(gate.path), position.clone().add(new THREE.Vector3(0, 3.6, 0)), "planet")
-                gateMeshes.set(gate, position.clone().add(new THREE.Vector3(0, 2.2, 0)))
-            })
+                names.set(gatePath, parts.slice(-depth).join("/"))
+            }
+            return names
         }
-        placeGates(outGates, "out")
-        placeGates(inGates, "in")
+        const nameOfGate = shortNames([...new Set([...gates.values()].map((gate) => gate.path))])
+        // imported/called files: one row per kind (constants, utils, simple classes, complex classes, ...), each a shape
+        const categoryOf = new Map((detail.importsDetail ?? []).map((item) => [item.path, item.category]))
+        const rows = ["complex", "simple", "utils", "constants", "other"]
+        const byRow = new Map(rows.map((row) => [row, []]))
+        for (const gate of outGates) {
+            const category = categoryOf.get(gate.path) ?? "other"
+            byRow.get(rows.includes(category) ? category : "other").push(gate)
+        }
+        let rowIndex = 0
+        for (const row of rows) {
+            const members = byRow.get(row)
+            if (!members.length) {
+                continue
+            }
+            const z = bounds.min.z - 20 - rowIndex * 11
+            const y = layout === "calltree" ? bounds.min.y - 10 : 0
+            world.label(`<span class="row-head">${CATEGORY_LABELS[row]}</span>`, new THREE.Vector3(bounds.min.x - 14, y + 1, z), "tree-file", true)
+            members.forEach((gate, index) => {
+                const x = bounds.min.x + index * 8
+                const shape = piece(row, { size: 4, height: 3.5, color: folderColor(gate.path, dark, 0.45), dark })
+                shape.position.set(x, y, z)
+                world.add(world.pickable(shape, { type: "file", id: gate.path, gate: true }))
+                world.label(nameOfGate.get(gate.path), new THREE.Vector3(x, y + 6, z), "planet")
+                gateMeshes.set(gate, new THREE.Vector3(x, y + 3, z))
+            })
+            rowIndex += 1
+        }
+        // callers (files that call into this one) come in from the left as arches
+        inGates.forEach((gate, index) => {
+            const t = inGates.length === 1 ? 0.5 : index / (inGates.length - 1)
+            const position = new THREE.Vector3(bounds.min.x - 24, layout === "calltree" ? bounds.max.y + 10 : 0, bounds.min.z + t * size.z)
+            const arch = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.45, 8, 16, Math.PI), new THREE.MeshStandardMaterial({ color: folderColor(gate.path, dark) }))
+            arch.position.copy(position)
+            arch.rotation.y = Math.PI / 2
+            world.add(world.pickable(arch, { type: "file", id: gate.path, gate: true }))
+            world.label(nameOfGate.get(gate.path), position.clone().add(new THREE.Vector3(0, 3.6, 0)), "planet")
+            gateMeshes.set(gate, position.clone().add(new THREE.Vector3(0, 2.2, 0)))
+        })
         for (const item of pending) {
             const from = typeof item.from === "string" ? positions.get(item.from) : gateMeshes.get(item.from)
             const to = typeof item.to === "string" ? positions.get(item.to) : gateMeshes.get(item.to)
@@ -366,7 +400,7 @@ export const fileView = {
             ["#50ce68", "loop ring"], ["--const", "constant"], ["--env", "env var"], ["--keyfile", "file by literal path"],
         ])
         if (!keepCamera) {
-            const frameBox = bounds.clone().expandByPoint(new THREE.Vector3(bounds.min.x - 20, 0, bounds.min.z - 25)).expandByPoint(new THREE.Vector3(bounds.max.x + 20, 0, bounds.max.z + 12))
+            const frameBox = bounds.clone().expandByPoint(new THREE.Vector3(bounds.min.x - 24, 0, bounds.min.z - 22 - rowIndex * 11)).expandByPoint(new THREE.Vector3(bounds.max.x + 20, 0, bounds.max.z + 12))
             world.frame(frameBox, { direction: layout === "calltree" ? new THREE.Vector3(0, 0.25, 1) : new THREE.Vector3(0.2, 1, 0.9), padding: 1.0 })
         }
         if (!appState.selection || appState.selection.id !== path) {
