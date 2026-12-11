@@ -31,11 +31,14 @@ export function placeAssets(world, assets, districts, { dark, changes }) {
     if (!districts.length) {
         return
     }
+    // anything that finishes loading after the view changed is dropped
+    const generation = world.generation
+    const live = () => world.generation === generation
     const robots = assets.filter((asset) => asset.kind === "urdf" && asset.links > 1).slice(0, 8)
     for (const asset of robots) {
         const district = districtFor(asset.folder, districts)
         if (district) {
-            loadRobot(world, asset, district)
+            loadRobot(world, asset, district, live)
         }
     }
     // images: one or two per district, the biggest districts first
@@ -55,6 +58,9 @@ export function placeAssets(world, assets, districts, { dark, changes }) {
         placedImages += 1
         const size = Math.max(6, Math.min(district.w, district.d) * 0.35)
         new THREE.TextureLoader().load(`/repo/${asset.path}`, (texture) => {
+            if (!live()) {
+                return
+            }
             texture.colorSpace = THREE.SRGBColorSpace
             const aspect = texture.image.width / Math.max(1, texture.image.height)
             const plane = new THREE.Mesh(new THREE.PlaneGeometry(size * aspect, size), new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, transparent: true, opacity: 0.92 }))
@@ -72,14 +78,14 @@ export function placeAssets(world, assets, districts, { dark, changes }) {
     for (const asset of meshes) {
         const district = districtFor(asset.folder, districts)
         if (district) {
-            loadMesh(`/repo/${asset.path}`, asset.path).then((object) => object && standOn(world, object, district, 0.18, asset, { float: 10 })).catch(() => {})
+            loadMesh(`/repo/${asset.path}`, asset.path).then((object) => object && live() && standOn(world, object, district, 0.18, asset, { float: 10 })).catch(() => {})
         }
     }
     const stages = assets.filter((asset) => asset.kind === "usd" && asset.bytes < 8e6).slice(0, 6)
     for (const asset of stages) {
         const district = districtFor(asset.folder, districts)
         if (district) {
-            loadUsd(asset).then((object) => object && standOn(world, object, district, 0.4, asset)).catch(() => {})
+            loadUsd(asset).then((object) => object && live() && standOn(world, object, district, 0.4, asset)).catch(() => {})
         }
     }
 }
@@ -100,7 +106,7 @@ function standOn(world, object, district, fraction, asset, { float = 0 } = {}) {
     return object
 }
 
-async function loadRobot(world, asset, district) {
+async function loadRobot(world, asset, district, live) {
     if (!URDFLoader) {
         URDFLoader = (await import("urdf-loader")).default
     }
@@ -128,6 +134,9 @@ async function loadRobot(world, asset, district) {
             return
         }
         finished = true
+        if (!live()) {
+            return
+        }
         if (!loaded) {
             // the URDF's meshes aren't in the repo (e.g. downloaded at runtime): say so instead of an invisible robot
             world.label(`🤖 ${asset.robot ?? asset.path.split("/").pop()} (meshes not in repo)`, new THREE.Vector3(district.x + district.w / 2, 6, district.z + district.d / 2), "folder")

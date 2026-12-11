@@ -174,6 +174,8 @@ export class World {
         this.animators = []
         this.labelList = []
         this.hovered = null
+        // async loaders compare against this so a slow robot never lands in the next view
+        this.generation = (this.generation ?? 0) + 1
     }
 
     add(object) {
