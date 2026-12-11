@@ -323,18 +323,26 @@ export const overviewView = {
             // changed files: solid pieces inside the room (green added, amber modified, red deleted), height = lines changed
             const files = group.files.slice(0, 120)
             const loose = files.filter((file) => file.category !== "module")
-            const columns = Math.ceil(Math.sqrt(loose.length * ((group.modules ?? []).length ? 3 : 1)))
-            const cell = (size * 0.74) / Math.max(columns, 1)
-            // sort so similar shapes sit together: complex towers at the back, tests at the front
             // modules first: one machine per module (its Python wrapper and Rust struct together), sized by the code it reaches
             const modules = (group.modules ?? []).slice(0, 6)
             const maxModuleLines = Math.max(1, ...groups.flatMap((other) => (other.modules ?? []).map((module) => module.lines)))
+            // the room floor is split front to back: machines in a grid at the back, loose files in a grid at the front, no cell shared
+            const span = size * 0.74
+            const moduleDepth = modules.length ? (loose.length ? span * 0.6 : span) : 0
+            const fileDepth = span - moduleDepth
+            const gridFor = (count, depth) => {
+                const columns = Math.max(1, Math.min(count, Math.ceil(Math.sqrt((count * span) / Math.max(depth, 1e-6)))))
+                const rows = Math.max(1, Math.ceil(count / columns))
+                return { columns, cell: Math.min(span / columns, depth / rows) }
+            }
+            const moduleGrid = gridFor(modules.length, moduleDepth)
             modules.forEach((module, index) => {
-                const machineSize = Math.max(3, Math.min(size * 0.55, 3 + Math.sqrt(module.lines / maxModuleLines) * size * 0.45))
-                const angle = modules.length === 1 ? 0 : (index / modules.length) * Math.PI * 2
-                const spread = modules.length === 1 ? 0 : size * 0.22
+                const machineSize = Math.min(moduleGrid.cell * 0.95, 3 + Math.sqrt(module.lines / maxModuleLines) * size * 0.45)
+                const column = index % moduleGrid.columns
+                const row = Math.floor(index / moduleGrid.columns)
+                const rowCount = Math.min(moduleGrid.columns, modules.length - row * moduleGrid.columns)
                 const machine = piece("module", { size: machineSize, height: machineSize * 0.8, color: folderColor(module.name, dark, 0.5), dark, inputs: module.inputs, outputs: module.outputs })
-                machine.position.set(center.x + Math.cos(angle) * spread, center.y + slabHeight, center.z - size * 0.12 + Math.sin(angle) * spread)
+                machine.position.set(center.x + moduleGrid.cell * (column - (rowCount - 1) / 2), center.y + slabHeight, center.z - span / 2 + moduleGrid.cell * (row + 0.5))
                 world.add(world.pickable(machine, { type: "module", id: `${group.id}::${module.name}`, module, group: group.id }))
                 this.groupObjects.get(group.id).objects.push(machine)
                 const moduleLabel = world.label(`<span class="module-name">${escapeHtml(module.name)}</span>`, machine.position, "planet", true, machine)
@@ -344,14 +352,16 @@ export const overviewView = {
             })
             const order = ["complex", "simple", "utils", "constants", "config", "other", "test"]
             const sortedFiles = [...files].filter((file) => file.category !== "module").sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category))
+            const fileGrid = gridFor(sortedFiles.length, fileDepth)
+            const cell = fileGrid.cell
             sortedFiles.forEach((file, index) => {
-                const column = index % columns
-                const row = Math.floor(index / columns)
+                const column = index % fileGrid.columns
+                const row = Math.floor(index / fileGrid.columns)
                 const height = Math.min(roomHeight * 0.85, 0.8 + Math.sqrt(file.additions + file.deletions + 1) * 0.3)
                 const color = file.status === "added" ? css("--added") : file.status === "deleted" ? css("--deleted") : css("--modified")
                 const isModule = file.category === "module"
                 const shape = piece(file.category ?? "other", { size: cell * (isModule ? 1.1 : 0.85), height: isModule ? Math.max(height, cell * 0.9) : height, color, dark, inputs: file.inputs, outputs: file.outputs })
-                shape.position.set(center.x - size * 0.37 + cell * (column + 0.5), center.y + slabHeight, center.z - size * 0.37 + cell * (row + 0.5) + (modules.length ? size * 0.45 : 0))
+                shape.position.set(center.x - span / 2 + cell * (column + 0.5), center.y + slabHeight, center.z - span / 2 + moduleDepth + cell * (row + 0.5))
                 world.add(world.pickable(shape, { type: "file", id: file.path, group: group.id }))
                 this.groupObjects.get(group.id).objects.push(shape)
                 this.fileObjects.set(file.path, { building: shape, group: group.id, file, height })
