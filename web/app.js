@@ -443,6 +443,30 @@ export async function openDiff(path) {
     dialog.showModal()
 }
 
+/** The server re-analyzes when files change; reload the model and redraw in place. */
+function listenForUpdates() {
+    let source
+    try {
+        source = new EventSource("/api/events")
+    } catch {
+        return
+    }
+    source.onmessage = async (event) => {
+        const message = JSON.parse(event.data)
+        if (message.type !== "model" || message.version === app.model.version) {
+            return
+        }
+        const fresh = await api("/api/model")
+        fresh.repoName = app.model.repoName
+        fresh.isDimos = app.model.isDimos
+        app.model = fresh
+        app.filesByPath = new Map(fresh.files.map((file) => [file.path, file]))
+        app.fileCache.clear()
+        $("#target-title").dataset.updated = String(message.version)
+        refresh()
+    }
+}
+
 async function main() {
     try {
         const saved = localStorage.getItem("code_space:theme")
@@ -492,6 +516,7 @@ async function main() {
     bindSearch()
     bindTour()
     select(null)
+    listenForUpdates()
     await render()
     window.codeSpace = app
     app.views = VIEWS

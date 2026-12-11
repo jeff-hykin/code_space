@@ -16,6 +16,47 @@ async function pythonFor(repo, root) {
     return "python3"
 }
 
+/**
+ * One heavy scan at startup, then incremental: changed files are re-extracted (others reused) and open pages refresh.
+ * No timers: events that arrive during a rebuild are batched into the next one.
+ */
+async function watchForChanges(resolved, state, firstAnalysis) {
+    const { SOURCE_EXTENSIONS, MANIFEST_NAMES, ASSET_EXTENSIONS } = await import("./lib/git.js")
+    const pending = new Set()
+    let busy = false
+    let latest = firstAnalysis
+    const rebuild = async () => {
+        if (busy || pending.size === 0) {
+            return
+        }
+        busy = true
+        const changedPaths = new Set(pending)
+        pending.clear()
+        try {
+            latest = await analyze(resolved.root, { previous: latest, changedPaths, log: (message) => console.log(`  [watch] ${message}`) })
+            await state.update(latest, changedPaths)
+            console.log(`  [watch] updated for ${[...changedPaths].slice(0, 3).join(", ")}${changedPaths.size > 3 ? ` +${changedPaths.size - 3}` : ""}`)
+        } catch (error) {
+            console.error(`  [watch] ${error}`)
+        }
+        busy = false
+        rebuild()
+    }
+    const watcher = Deno.watchFs(resolved.root, { recursive: true })
+    for await (const event of watcher) {
+        for (const full of event.paths) {
+            const rel = full.slice(resolved.root.length + 1)
+            if (/(^|\/)(\.git|\.venv|node_modules|target|__pycache__)\//.test(rel)) {
+                continue
+            }
+            if (SOURCE_EXTENSIONS.test(rel) || MANIFEST_NAMES.test(rel) || ASSET_EXTENSIONS.test(rel)) {
+                pending.add(rel)
+            }
+        }
+        rebuild()
+    }
+}
+
 await new Command()
     .name("code_space")
     .description("Explore Python/Rust code as a 3D map: a PR (number or URL), a branch, a folder, a file, or file::function.")
@@ -23,6 +64,7 @@ await new Command()
     .option("-r, --repo <path:string>", "Repository for PR numbers and branch names (default: the current folder).")
     .option("-p, --port <port:number>", "Port to serve on.", { default: 8777 })
     .option("--no-open", "Don't open a browser.")
+    .option("--no-watch", "Don't re-analyze when files change (working trees are watched by default).")
     .option("--python <path:string>", "Python used for simulate and blueprint views (default: the repo's .venv).")
     .example("A dimos PR", "code_space 5766 --repo ~/repos/dimos")
     .example("One function", "code_space dimos/mapping/occupancy/inflation.py::simple_inflate")
@@ -38,7 +80,11 @@ await new Command()
         const analysis = await analyze(resolved.root, { fromGit: !resolved.base, changed, log: (message) => console.log(`  ${message}`) })
         const python = options.python ?? (await pythonFor(resolved.repo, resolved.root))
         const visualsPrefix = resolved.repo.split("/").at(-1)
-        await serve({ root: resolved.root, repo: resolved.repo, target: resolved, analysis, python, port: options.port, visualsPrefix })
+        const state = { root: resolved.root, repo: resolved.repo, target: resolved, analysis, python, port: options.port, visualsPrefix }
+        await serve(state)
+        if (!resolved.base && options.watch) {
+            watchForChanges(resolved, state, analysis)
+        }
         const url = `http://127.0.0.1:${options.port}/`
         console.log(`  open ${url}`)
         if (options.open) {
