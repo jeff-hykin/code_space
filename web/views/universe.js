@@ -176,7 +176,7 @@ export const universeView = {
             // pack blocks into columns shaped like the screen (tall on a phone, wide on a laptop);
             // a column is as wide as its deepest row plus its longest name so labels never run into the next column
             const unitsPerChar = 1.45 * (rowGap / 3.6)
-            const blockWidth = (block) => Math.max(...block.nodes.map((entry) => entry.depth * colGap + (entry.node.name.length + 2) * unitsPerChar), ...block.files.map((placed) => placed.depth * colGap + (baseName(placed.file.path).length + (placed.file.changed ? 14 : 3)) * unitsPerChar))
+            const blockWidth = (block) => Math.max(...block.nodes.map((entry) => entry.depth * colGap + (entry.node.name.length + 2) * unitsPerChar), ...block.files.map((placed) => placed.depth * colGap + (baseName(placed.file.path).length + 3) * unitsPerChar))
             const stage = document.querySelector("#stage")
             const aspect = Math.max(0.35, Math.min(2.5, (stage?.clientWidth || 1600) / (stage?.clientHeight || 1000)))
             const totalArea = blocks.reduce((sum, block) => sum + block.rows * rowGap * (blockWidth(block) + colGap * 0.5), 0)
@@ -434,9 +434,7 @@ export const universeView = {
             // in the file tree, names sit to the right of each file like an explorer row
             const at = layout === "filetree" ? new THREE.Vector3(building.x + building.w / 2 + 1, building.y + 0.8, building.z) : new THREE.Vector3(building.x, building.y + building.h + 2, building.z)
             if (layout === "filetree") {
-                const file = building.file
-                const stats = [file.additions ? `<span class="stat" style="color:var(--added)">+${file.additions}</span>` : "", file.deletions ? `<span class="stat" style="color:var(--deleted)">−${file.deletions}</span>` : ""].filter(Boolean).join(" ")
-                world.label(`<span class="shift" style="font-size:${treeFontSize(building.treeDepth)}px">${escapeHtml(baseName(building.id))} ${stats}</span>`, at, "tree-file keep", true)
+                world.label(`<span class="shift" style="font-size:${treeFontSize(building.treeDepth)}px">${escapeHtml(baseName(building.id))}</span>`, at, "tree-file keep", true)
             } else {
                 world.label(baseName(building.id), at)
             }
