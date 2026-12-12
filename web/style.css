@@ -218,3 +218,4 @@ body.peeking #scene-caption, body.peeking #walkthrough { display: none }
 #open-pr { display: flex; gap: 6px }
 #open-pr input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; background: var(--bg); color: inherit }
 #open-pr-status { font-size: 12px; margin-top: 4px }
+.label3d.tree-file .stat { font-size: .8em; font-weight: 600; opacity: .85 }

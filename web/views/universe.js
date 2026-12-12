@@ -9,13 +9,16 @@ import { userState, slice, groupsOf, groupColor } from "../userstate.js"
 
 const LANGUAGE_COLORS = { python: "#5b8fd6", rust: "#d9864a" }
 
+/** File tree text shrinks with depth: a top folder reads as a heading, a deeply nested file as small print. */
+const treeFontSize = (depth) => Math.max(10, 20 - depth * 3)
+
 export const universeView = {
-    layers: (app) => ["imports", "externals", "env", "assets"],
+    layers: (app) => (app.route.view === "changes" && (app.layout.changes ?? "filetree") === "filetree" ? ["imports"] : ["imports", "externals", "env", "assets"]),
     // PRs open on the file tree (reads like an explorer); the whole repo opens on the city
     layouts: (app, route) => route.view === "changes"
         ? [["filetree", "File tree"], ["city", "City (folders)"], ["groups", "Groups (folders as edges)"], ["tree", "Import tree"]]
         : [["city", "City (folders)"], ["filetree", "File tree"], ["groups", "Groups (folders as edges)"], ["tree", "Import tree"], ["galaxy", "Galaxy"]],
-    filters: (app, route) => [route.view === "changes" ? "changedOnly" : null, "hideTests", "bigOnly", "hideStdlib", "heightByDepth", "hardcoded", "tangles", "complexity"].filter(Boolean),
+    filters: (app, route) => [route.view === "changes" ? "changedOnly" : null, route.view === "changes" && (app.layout.changes ?? "filetree") === "filetree" ? "showUnchanged" : null, "hideTests", "bigOnly", "hideStdlib", "heightByDepth", "hardcoded", "tangles", "complexity"].filter(Boolean),
 
     async render(app, route, { keepCamera }) {
         const world = app.world
@@ -39,7 +42,8 @@ export const universeView = {
             }
             // keep neighbors readable: the most connected 60
             const ranked = [...neighborSet].map((path) => app.filesByPath.get(path)).filter(Boolean).sort((a, b) => (b.metrics.fanIn + b.metrics.fanOut) - (a.metrics.fanIn + a.metrics.fanOut)).slice(0, 60)
-            neighborSet = new Set(ranked.map((file) => file.path))
+            // the file tree reads like an explorer: changed files only, unless asked for the code around them
+            neighborSet = layout === "filetree" && !app.filters.showUnchanged ? new Set() : new Set(ranked.map((file) => file.path))
             files = files.filter((file) => changedSet.has(file.path) || neighborSet.has(file.path))
         }
         const onStage = new Set(files.map((file) => file.path))
@@ -108,6 +112,11 @@ export const universeView = {
             const layoutBlock = (topNode) => {
                 const block = { files: [], nodes: [], rows: 0, depth: 0 }
                 const visit = (node, depth) => {
+                    // a folder holding just one folder and no files shares its row: "robot/a1z/" instead of two rows
+                    while (node.children.length === 1 && !node.items.length && depth > 0) {
+                        const only = node.children[0]
+                        node = { ...only, name: `${node.name}/${only.name}` }
+                    }
                     block.depth = Math.max(block.depth, depth + 1)
                     const children = [...node.children].sort((a, b) => a.name.localeCompare(b.name))
                     const items = [...node.items].sort((a, b) => a.id.localeCompare(b.id))
@@ -136,7 +145,7 @@ export const universeView = {
             const maxRows = Math.max(24, Math.sqrt(totalRows) * 3)
             let tops = [...tree.children]
             if (tree.items.length) {
-                tops.unshift({ name: ".", path: ".", children: [], items: tree.items })
+                tops.unshift({ name: app.model.repoName ?? ".", path: ".", children: [], items: tree.items })
             }
             for (let pass = 0; pass < 6; pass++) {
                 const next = []
@@ -158,16 +167,15 @@ export const universeView = {
                 }
             }
             tops.sort((a, b) => a.path.localeCompare(b.path))
-            // a split-off block is titled by its path, shortened to the last two folders
+            // a split-off block is titled by its own folder name only
             for (const node of tops) {
-                const parts = node.name.split("/")
-                node.name = parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : node.name
+                node.name = node.name.split("/").at(-1)
             }
             const blocks = tops.map(layoutBlock)
             // pack blocks into columns shaped like the screen (tall on a phone, wide on a laptop);
             // a column is as wide as its deepest row plus its longest name so labels never run into the next column
             const unitsPerChar = 1.45 * (rowGap / 3.6)
-            const blockWidth = (block) => Math.max(...block.nodes.map((entry) => entry.depth * colGap + (entry.node.name.length + 2) * unitsPerChar), ...block.files.map((placed) => placed.depth * colGap + (baseName(placed.file.path).length + 3) * unitsPerChar))
+            const blockWidth = (block) => Math.max(...block.nodes.map((entry) => entry.depth * colGap + (entry.node.name.length + 2) * unitsPerChar), ...block.files.map((placed) => placed.depth * colGap + (baseName(placed.file.path).length + (placed.file.changed ? 14 : 3)) * unitsPerChar))
             const stage = document.querySelector("#stage")
             const aspect = Math.max(0.35, Math.min(2.5, (stage?.clientWidth || 1600) / (stage?.clientHeight || 1000)))
             const totalArea = blocks.reduce((sum, block) => sum + block.rows * rowGap * (blockWidth(block) + colGap * 0.5), 0)
@@ -186,7 +194,8 @@ export const universeView = {
                 const toX = (depth) => columnX + depth * colGap
                 const toZ = (row) => cursorZ + row * rowGap
                 for (const placed of block.files) {
-                    buildings.push({ ...buildingOf(placed.file, rowGap * 1.15, rowGap * 1.15), x: toX(placed.depth), z: toZ(placed.row), y: 0, file: placed.file, id: placed.file.path, type: "file" })
+                    // a flat square per file, like an explorer icon: the color says added / modified / deleted
+                    buildings.push({ w: rowGap * 0.55, d: rowGap * 0.55, h: 0.4, x: toX(placed.depth), z: toZ(placed.row), y: 0, file: placed.file, id: placed.file.path, type: "file", treeDepth: placed.depth })
                 }
                 for (const entry of block.nodes) {
                     const rows = entry.children.map((child) => child.row)
@@ -197,7 +206,8 @@ export const universeView = {
                 columnWidth = Math.max(columnWidth, blockWidth(block))
                 cursorZ += height + rowGap * 2
             }
-            app.fileTreeLayout = { colGap, rowGap }
+            // the names hang right of their rows, so the framed area runs from the first branch to the end of the longest name
+            app.fileTreeLayout = { colGap, rowGap, left: -colGap * 0.4, right: columnX + columnWidth }
         } else if (layout === "tree") {
             const paths = files.map((file) => file.path)
             const edges = model.edges.filter((edge) => onStage.has(edge.from) && onStage.has(edge.to) && !edge.typeOnly)
@@ -271,7 +281,7 @@ export const universeView = {
         }
         // height = import depth: foundations (import nothing) stay on the ground, each layer that builds on them floats higher
         const stilts = new LineBatch()
-        if (app.filters.heightByDepth && layout !== "tree") {
+        if (app.filters.heightByDepth && layout !== "tree" && layout !== "filetree") {
             // floor level = how many files depend on this one (directly or not): unused files on the ground, core at the top
             const maxDependents = Math.max(1, ...files.map((file) => file.metrics.dependents ?? 0))
             const top = Math.max(60, Math.sqrt(files.length) * 4) * scaleUp
@@ -322,7 +332,7 @@ export const universeView = {
                     const disc = new THREE.Mesh(marker, new THREE.MeshStandardMaterial({ color: folderColor(entry.node.path, dark, 0.45) }))
                     disc.position.set(px, 0.25, pz)
                     world.add(world.pickable(disc, { type: "folder", id: entry.node.path, info: model.folders.find((folder) => folder.id === entry.node.path), x: px, z: pz, w: colGap * 3, d: rowGap * 8 }))
-                    world.label(`<span class="shift">${escapeHtml(entry.node.name)}/</span>`, new THREE.Vector3(px + 1.6, 1, pz), `tree-file ${entry.depth === 0 ? "folder big" : "folder"}`, true)
+                    world.label(`<span class="shift" style="font-size:${treeFontSize(entry.depth)}px">${escapeHtml(entry.node.name)}</span>`, new THREE.Vector3(px + 1.6, 1, pz), `tree-file keep ${entry.depth === 0 ? "folder big" : "folder"}`, true)
                 }
                 if (!entry.children.length) {
                     continue
@@ -423,7 +433,9 @@ export const universeView = {
             // in the file tree, names sit to the right of each file like an explorer row
             const at = layout === "filetree" ? new THREE.Vector3(building.x + building.w / 2 + 1, building.y + 0.8, building.z) : new THREE.Vector3(building.x, building.y + building.h + 2, building.z)
             if (layout === "filetree") {
-                world.label(`<span class="shift">${escapeHtml(baseName(building.id))}</span>`, at, "tree-file", true)
+                const file = building.file
+                const stats = [file.additions ? `<span class="stat" style="color:var(--added)">+${file.additions}</span>` : "", file.deletions ? `<span class="stat" style="color:var(--deleted)">−${file.deletions}</span>` : ""].filter(Boolean).join(" ")
+                world.label(`<span class="shift" style="font-size:${treeFontSize(building.treeDepth)}px">${escapeHtml(baseName(building.id))} ${stats}</span>`, at, "tree-file keep", true)
             } else {
                 world.label(baseName(building.id), at)
             }
@@ -542,7 +554,7 @@ export const universeView = {
             world.batch(satelliteLines)
         }
 
-        if (app.layers.assets) {
+        if (app.layers.assets && layout !== "filetree") {
             placeAssets(world, model.assets.filter((asset) => !asset.lfsPointer), districts, { dark, onStage, changes })
         }
 
@@ -620,7 +632,7 @@ export const universeView = {
         if (changes) {
             const changedFiles = model.files.filter((file) => file.changed)
             document.querySelector("#scene-title").textContent = target.title
-            document.querySelector("#scene-description").textContent = `${plural(changedFiles.length, "changed file")} (colored) and the files they import or are imported by (grey). Arcs are imports; red arcs close an import cycle.`
+            document.querySelector("#scene-description").textContent = `${plural(changedFiles.length, "changed file")} ${layout === "filetree" && !app.filters.showUnchanged ? " by folder: amber modified, green added, red deleted. Tap a file to see its imports." : " (colored) and the files they import or are imported by (grey). Arcs are imports; red arcs close an import cycle."}`
         } else {
             document.querySelector("#scene-title").textContent = `${app.model.repoName}: ${plural(files.length, "file")}`
             document.querySelector("#scene-description").textContent = layout === "city" ? "Each block is a folder, each building a file (height = lines). Arcs are imports, planets are packages." : layout === "tree" ? "Files ordered by import depth: entry points in front, foundations at the back. Red arcs point backwards (cycles)." : layout === "filetree" ? "Folders branch to the right, one row per file (height = lines). Hover or tap a file to light up its imports; planets and env vars are in the City layout." : layout === "groups" ? "Each cluster is a group: yours, or files that import each other (an import community). Thin grey lines are the folder tree." : "Folders as clusters. Arcs are imports."
@@ -637,7 +649,9 @@ export const universeView = {
             frameBox.expandByPoint(position)
         }
         if (!keepCamera && layout === "filetree") {
-            world.frame(box, { direction: new THREE.Vector3(0, 1, 0.3), padding: 0.9 })
+            const { left, right } = app.fileTreeLayout
+            const treeBox = box.clone().expandByPoint(new THREE.Vector3(left, 0, box.min.z)).expandByPoint(new THREE.Vector3(right, 0, box.max.z))
+            world.frame(treeBox, { direction: new THREE.Vector3(0, 1, 0.3), padding: 0.9 })
         } else if (!keepCamera) {
             if (changes) {
                 world.frame(frameBox, { direction: new THREE.Vector3(0.15, 0.85, 1), padding: 1.0 })

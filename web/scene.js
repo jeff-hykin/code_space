@@ -244,7 +244,8 @@ export class World {
             }
             element.style.visibility = "visible"
             const rect = element.getBoundingClientRect()
-            if (!rect.width) {
+            if (!rect.width || element.classList.contains("keep")) {
+                // "keep" labels sit in rows laid out not to collide (the file tree), so they are never hidden
                 continue
             }
             const hit = accepted.some((other) => rect.left < other.right + 4 && rect.right > other.left - 4 && rect.top < other.bottom + 2 && rect.bottom > other.top - 2)
