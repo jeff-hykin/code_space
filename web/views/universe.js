@@ -73,7 +73,8 @@ export const universeView = {
             if (file.changed === "deleted") {
                 return css("--deleted")
             }
-            if (changes && neighborSet.has(file.path)) {
+            // on the Changes page color only means a change: everything unchanged is grey, never a folder hue that looks like "added"
+            if (changes) {
                 return dark ? "#4a5664" : "#b8c2cc"
             }
             if (file.isTest) {
